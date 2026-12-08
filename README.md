@@ -333,10 +333,6 @@ logs at startup:
 For a cron that must fire once across the fleet, gate it with `lock.Locker`
 (`skit add cron --lock postgres`).
 
-Why it is built this way, what a live split deployment showed (migration races,
-requests lost on rollout, the release layout) and what is still open — see
-[research-pod-split.md](research-pod-split.md).
-
 ## gRPC
 
 `grpcserver` runs alongside (or instead of) the REST server — both are `worker.Runnable`s

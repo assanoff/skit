@@ -41,6 +41,56 @@ diff (see [RELEASING.md](RELEASING.md)).
 - Match the surrounding code: naming, functional options, and error handling via
   the `errs` package.
 
+## Functions or interfaces
+
+A function is not a goal. Replace an interface with a function type only when
+it makes the design, the tests or the code more idiomatic; otherwise keep the
+interface. The question is what the caller hands over: an action (classify an
+error, handle a message, decide whether to retry) or an object (a store, a
+client, a verifier that holds keys).
+
+**A function type** when any of these holds:
+
+- implementations have no state — empty structs for one method
+  (`bufio.SplitFunc`, `slices.SortFunc`);
+- it is a configuration hook with a default: the caller changes one behavior
+  rather than supplying a dependency (`http.Client.CheckRedirect`,
+  `retry.Config.IsTerminal`);
+- implementations are written in place — closures, decorators, middleware
+  chains; the sign is an `XFunc` adapter appearing next to the interface;
+- tests need many different fakes and each one gets its own wrapper type.
+
+**A struct of function fields** when the caller supplies several operations
+together and some are optional or have defaults: an optional operation is a
+field left nil, not a second interface and a type assertion (`logger.Events`,
+`health.NamedChecker`, `retry.Config`, `worker.ProcessorConfig`). If one object
+always supplies all the operations, an interface is simpler.
+
+**An interface**, even with one method, when any of these holds:
+
+- the implementation is a dependency with state or a lifecycle (keys, a client,
+  a pool, `Close`, `Run`) that the application keeps in `Deps` and passes
+  whole: `worker.Runnable`, `broker.Publisher`, `lock.Locker`, `auditlog.Store`,
+  `auth.Verifier`;
+- the value implements an interface about itself (`http.Handler`, `error`,
+  `rest.ResponseEncoder`, `translation.Translatable`);
+- optional capabilities are discovered by type assertion (`io.WriterTo`,
+  `http.Flusher`);
+- there are several methods that belong to one object;
+- the consumer declares the interface and someone else's type implements it
+  without glue (`auditqueue.Enqueuer`, implemented by `*queue.PG`);
+- the set of implementations is closed (`dbx.Querier`).
+
+What a function costs — the reason not to switch without a gain: gopls cannot
+find implementations, functions do not compare and print uselessly in logs and
+`%T`, the signature freezes while an interface's implementation grows on its
+own, and the call site gets longer when the implementation is a method
+(`x.Method` instead of `x`).
+
+A one-method interface and an `XFunc` adapter never live side by side: pick
+one. A hook's default is a plain package function; export it, so a caller can
+extend rather than replace it, only on request.
+
 ## Commits & pull requests
 
 - Keep changes focused, and explain the *what* and *why*.
