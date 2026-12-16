@@ -3,7 +3,6 @@ package auditlog
 import (
 	"encoding/json/v2"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -27,7 +26,10 @@ type DiffRecord struct {
 	ChangedFields []Field
 }
 
-// Field is a single changed attribute between two versions.
+// Field is a single changed attribute between two versions. The values are the
+// decoded JSON of the payloads: a number is a float64. One that a float64 would
+// round, such as an integer above 2^53, keeps all its digits: it prints and
+// marshals as the number it was.
 type Field struct {
 	Key      string
 	OldValue any
@@ -38,7 +40,7 @@ type Field struct {
 // (updated_at/updated_by) so two snapshots that differ only in those are equal.
 func normalizeMap(jsonData []byte) (map[string]any, error) {
 	var m map[string]any
-	if err := json.Unmarshal(jsonData, &m); err != nil {
+	if err := json.Unmarshal(jsonData, &m, exactNumbers); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal JSON: %w", err)
 	}
 	removeKeys(m, "updated_at")
@@ -69,7 +71,7 @@ func payloadsEqual(a, b []byte) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return cmp.Equal(na, nb), nil
+	return cmp.Equal(na, nb, byValue), nil
 }
 
 // removeKeys recursively traverses the map and removes any specified keys.
@@ -97,22 +99,22 @@ func diff(curVer, prevVer []byte) (string, error) {
 	var err error
 
 	var resultCur compMap
-	err = json.Unmarshal(curVer, &resultCur)
+	err = json.Unmarshal(curVer, &resultCur, exactNumbers)
 	if err != nil {
 		return "", fmt.Errorf("auditlog: decode current version: %w", err)
 	}
 
 	var resultPrev compMap
-	err = json.Unmarshal(prevVer, &resultPrev)
+	err = json.Unmarshal(prevVer, &resultPrev, exactNumbers)
 	if err != nil {
 		return "", fmt.Errorf("auditlog: decode previous version: %w", err)
 	}
 
-	if cmp.Equal(resultCur, resultPrev) {
+	if cmp.Equal(resultCur, resultPrev, byValue) {
 		return "", nil
 	}
 
-	diff := cmp.Diff(resultCur, resultPrev)
+	diff := cmp.Diff(resultCur, resultPrev, byValue)
 	return diff, nil
 }
 
@@ -134,7 +136,7 @@ type payloadData map[string]any
 
 func unmarshalJSON(data string) (payloadData, error) {
 	var result payloadData
-	err := json.Unmarshal([]byte(data), &result)
+	err := json.Unmarshal([]byte(data), &result, exactNumbers)
 	if err != nil {
 		return nil, fmt.Errorf("auditlog: decode payload: %w", err)
 	}
@@ -151,7 +153,7 @@ func compareJSON(prev, curr payloadData) map[string]map[string]any {
 	// a missing prev key yields a nil old_value.
 	for key, currValue := range curr {
 		prevValue, existed := prev[key]
-		if existed && reflect.DeepEqual(prevValue, currValue) {
+		if existed && cmp.Equal(prevValue, currValue, byValue) {
 			continue
 		}
 		record(key, prevValue, currValue)

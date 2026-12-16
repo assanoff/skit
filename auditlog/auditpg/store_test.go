@@ -2,6 +2,7 @@ package auditpg_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -109,6 +110,25 @@ func TestStore(t *testing.T) {
 		is.NoErr(err)
 		is.Equal(len(refs), 1) // the limit holds
 		is.Equal(refs[0].ModelID, "w-1")
+	})
+
+	// Postgres rewrites the numbers of a JSONB column, 1e+21 without its
+	// exponent: the same snapshot must still compare equal.
+	t.Run("numbers", func(t *testing.T) {
+		is := is.New(t)
+		core := auditlog.NewCore(nil, store)
+		create := func(payload string) int {
+			al, err := core.Create(ctx, auditlog.NewAuditLog{
+				ModelType: "account", ModelID: "a-1", Payload: jsontext.Value(payload),
+			})
+			is.NoErr(err)
+			return al.Version
+		}
+
+		const numbers = `"sum":1.50,"big":1e+21,"long":1.2345678901234567891e+21`
+		is.Equal(create(`{"id":9007199254740992,`+numbers+`}`), 1)
+		is.Equal(create(`{"id":9007199254740992,`+numbers+`}`), 0) // unchanged
+		is.Equal(create(`{"id":9007199254740993,`+numbers+`}`), 2)
 	})
 
 	t.Run("delete versions", func(t *testing.T) {

@@ -5,9 +5,9 @@
 // for the same model form an ordered history with a monotonically increasing
 // Version. Create is idempotent against no-op writes: if the new snapshot is
 // identical to the latest one (ignoring updated_at/updated_by) no new version is
-// stored. The Core depends only on the Store interface declared here; the
-// Postgres implementation lives in the auditpg subpackage, an in-memory one for
-// tests in audittest.
+// stored; numbers are compared by their exact value. The Core depends only on
+// the Store interface declared here; the Postgres implementation lives in the
+// auditpg subpackage, an in-memory one for tests in audittest.
 //
 // # Recording changes
 //
