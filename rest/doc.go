@@ -42,8 +42,47 @@
 //	return rest.NewCursorResult(toDTOs(items), next, "") // next from page.EncodeCursor
 //
 // To localize the items with the translation middleware, embed Result in a
-// type that implements translation.TranslatableList over its Items. A JSON:API
-// document comes from the rest/jsonapi package.
+// type that implements translation.TranslatableList over its Items.
+//
+// # Your own format of responses and errors
+//
+// The envelopes and the JSON of *errs.Error are defaults. A service whose
+// clients expect another format, a public specification or one of its own,
+// plugs it in from its own code:
+//
+//	what       implement                                connect
+//	----       ---------                                -------
+//	response   ResponseEncoder;                         return it from the handler
+//	           HTTPStatus() int for a status not 200
+//	request    Decoder; Validate() error to validate    rest.Decode(r, &in)
+//	errors     ResponseEncoder over an *errs.Error;     first in router.New,
+//	           a MidFunc that returns it instead        outside mid.Chain
+//	404        the same encoder                         Router.NotFoundHandler
+//
+//	func formatErrors(next rest.HandlerFunc) rest.HandlerFunc {
+//		return func(ctx context.Context, r *http.Request) rest.ResponseEncoder {
+//			resp := next(ctx, r)
+//			if e, ok := resp.(*errs.Error); ok {
+//				return errorDoc{err: e} // your Encode and HTTPStatus
+//			}
+//			return resp
+//		}
+//	}
+//
+//	mids := append([]rest.MidFunc{formatErrors}, mid.Chain(cfg)...)
+//	r := router.New(mids...)
+//
+// The errors middleware is the outermost one: the middleware of rest/mid
+// (metrics, localization, masking, logging) recognizes an error by its type,
+// *errs.Error, and must see it first. The encoder of the errors calls
+// errs.Sanitize on the detail, as the Encode of *errs.Error does.
+//
+// These responses do not pass through a MidFunc and keep their own format: a
+// rejection by the net/http middleware of auth (use its App twins, such as
+// auth.AuthenticateApp), a 405 of the mux, an empty 500 of middleware.Panics,
+// and the 500 Respond writes when Encode fails.
+//
+// The "OwnFormat" example of package router shows all of it at work.
 //
 // # Usage
 //
