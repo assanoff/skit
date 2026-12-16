@@ -1,6 +1,7 @@
 package rabbitmq
 
 import (
+	"crypto/tls"
 	"fmt"
 	"net/url"
 
@@ -12,7 +13,13 @@ type Config struct {
 	User     string
 	Password string
 	Host     string
-	Port     string
+	// Port of the server (default 5672, with TLS 5671).
+	Port string
+	// VHost is the virtual host to work in (default "/").
+	VHost string
+	// TLS encrypts the connection; nil connects in plain text. An empty
+	// tls.Config checks the server against the CAs of the system.
+	TLS *tls.Config
 }
 
 func (c Config) amqpURL() string {
@@ -20,8 +27,12 @@ func (c Config) amqpURL() string {
 	if c.Port != "" {
 		host += ":" + c.Port
 	}
+	scheme := "amqp"
+	if c.TLS != nil {
+		scheme = "amqps"
+	}
 	u := url.URL{
-		Scheme: "amqp",
+		Scheme: scheme,
 		User:   url.UserPassword(c.User, c.Password),
 		Host:   host,
 	}
@@ -36,7 +47,12 @@ type Conn struct {
 
 // Dial opens a managed connection to RabbitMQ.
 func Dial(cfg Config) (*Conn, error) {
-	conn, err := rmq.NewConn(cfg.amqpURL(), rmq.WithConnectionOptionsLogging)
+	conn, err := rmq.NewConn(cfg.amqpURL(), rmq.WithConnectionOptionsLogging,
+		rmq.WithConnectionOptionsConfig(rmq.Config{
+			Vhost: cfg.VHost,
+			// The client writes the host name into the config it gets.
+			TLSClientConfig: cfg.TLS.Clone(),
+		}))
 	if err != nil {
 		return nil, fmt.Errorf("rabbitmq: dial: %w", err)
 	}

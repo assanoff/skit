@@ -156,6 +156,7 @@ rest/adapt/    адаптеры restv2.HandlerFunc ↔ rest.HandlerFunc
     - Брокер, ошибки, база, `auditlog`, опции серверов, лишние зависимости.
     - Пункты 35.1–35.9 разбираем по одному; те, что ломают API, — до этапа B.
     - Сделан 35.1: обработчик `broker` возвращает `error`, повторы без лимита, dead-letter функцией.
+    - Сделан 35.2: TLS для Kafka и RabbitMQ, логин Kafka (PLAIN, SCRAM), vhost RabbitMQ.
 
 ### Этап B — заморозка API (перед 1.0.0)
 

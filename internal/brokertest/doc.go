@@ -1,6 +1,6 @@
 // Package brokertest starts the brokers of the skit tests in containers —
 // RabbitMQ and a single-node Kafka — for the tests of broker/kafka,
-// broker/rabbitmq and outbox. Pause freezes a container to stand for a broker
+// broker/rabbitmq and outbox. RabbitMQTLS and KafkaSASL start them secured. Pause freezes a container to stand for a broker
 // that stops answering, and Raw is an envelope other than CloudEvents.
 //
 //	func TestPublish(t *testing.T) {

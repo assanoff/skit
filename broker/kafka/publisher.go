@@ -28,6 +28,7 @@ const scope = "github.com/assanoff/skit/broker/kafka"
 // — at-least-once delivery.
 type Publisher struct {
 	w            *kgo.Writer
+	transport    *kgo.Transport // the connections of w
 	source       string
 	partitionKey func(m broker.Message) (string, error)
 	env          broker.Envelope
@@ -70,8 +71,14 @@ func NewPublisher(cfg Config, pcfg PublisherConfig, opts ...PublisherOption) (*P
 	if len(cfg.Brokers) == 0 {
 		return nil, errors.New("kafka: new publisher: brokers are required")
 	}
+	d, err := cfg.dialer()
+	if err != nil {
+		return nil, fmt.Errorf("kafka: new publisher: %w", err)
+	}
+	transport := &kgo.Transport{TLS: d.TLS, SASL: d.SASLMechanism}
 	w := &kgo.Writer{
-		Addr: kgo.TCP(cfg.Brokers...),
+		Addr:      kgo.TCP(cfg.Brokers...),
+		Transport: transport,
 		// Hash the message key so same-key records keep partition order; keyless
 		// records round-robin.
 		Balancer:               &kgo.Hash{},
@@ -83,6 +90,7 @@ func NewPublisher(cfg Config, pcfg PublisherConfig, opts ...PublisherOption) (*P
 	}
 	p := &Publisher{
 		w:            w,
+		transport:    transport,
 		source:       pcfg.Source,
 		partitionKey: noKey,
 		env:          broker.CloudEvents{},
@@ -178,8 +186,9 @@ func tooLarge(err error) bool {
 	return errors.Is(err, kgo.MessageSizeTooLarge)
 }
 
-// Close flushes and closes the underlying writer.
+// Close flushes the underlying writer and closes it with its connections.
 func (p *Publisher) Close() error {
+	defer p.transport.CloseIdleConnections()
 	if err := p.w.Close(); err != nil {
 		return fmt.Errorf("kafka: close publisher: %w", err)
 	}

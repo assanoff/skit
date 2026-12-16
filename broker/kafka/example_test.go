@@ -2,6 +2,7 @@ package kafka_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json/v2"
 	"log/slog"
 	"os"
@@ -59,6 +60,24 @@ func Example() {
 	if err := g.Run(ctx); err != nil {
 		log.ErrorContext(ctx, "group stopped", "err", err)
 	}
+}
+
+// A cluster with TLS and a login, as managed ones have: the publisher and the
+// consumers take the same Config.
+func ExampleConfig() {
+	ctx := context.Background()
+	log := slog.Default()
+	cfg := kafka.Config{
+		Brokers: []string{"kafka-1.example.com:9093", "kafka-2.example.com:9093"},
+		TLS:     &tls.Config{}, // trusts the CAs of the system
+		SASL:    kafka.SCRAMSHA512(os.Getenv("KAFKA_USER"), os.Getenv("KAFKA_PASSWORD")),
+	}
+	pub, err := kafka.NewPublisher(cfg, kafka.PublisherConfig{Source: "shop"})
+	if err != nil {
+		log.ErrorContext(ctx, "publisher", "err", err)
+		return
+	}
+	defer func() { _ = pub.Close() }()
 }
 
 // WithPartitionKey keys a record by the id of its aggregate, read from Data:

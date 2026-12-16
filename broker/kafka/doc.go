@@ -8,6 +8,28 @@
 // Delivery is at least once: the offset of a record is committed after its
 // handler succeeds.
 //
+// # Connection
+//
+// By default the clients connect in plain text and without a login. Config.TLS
+// encrypts the connections and checks the brokers, and Config.SASL logs in:
+//
+//	cfg := kafka.Config{
+//	    Brokers: []string{"kafka-1.example.com:9093"},
+//	    TLS:     &tls.Config{},
+//	    SASL:    kafka.SCRAMSHA512(user, password),
+//	}
+//
+// An empty tls.Config trusts the CAs of the system. Set RootCAs for brokers
+// with a certificate of a private CA, and Certificates for brokers that ask the
+// client for one.
+//
+// The mechanism is the one the cluster has on: Plain, SCRAMSHA256 or
+// SCRAMSHA512. PLAIN sends the password as it is, so it needs TLS.
+//
+// NewPublisher and NewConsumer do not connect. A wrong password or an unknown
+// CA fails the first Publish; a consumer logs it as an error and tries again,
+// without end.
+//
 // # Failed messages
 //
 // A failed message is retried in place (see broker): Kafka has no requeue of
@@ -68,7 +90,8 @@
 // # Config
 //
 //   - Config: Brokers, the bootstrap list; the publisher and every reader of a
-//     consumer dial them on their own.
+//     consumer dial them on their own. TLS (nil → plain text) and SASL (the
+//     zero value → no login) secure the connections.
 //   - Publisher: NewPublisher(cfg, PublisherConfig, opts...). PublisherConfig
 //     fields: Source (required; the CloudEvents source stamped on messages
 //     that carry none), TracerProvider (nil → the global provider). Options:

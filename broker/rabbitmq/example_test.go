@@ -2,6 +2,7 @@ package rabbitmq_test
 
 import (
 	"context"
+	"crypto/tls"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -52,6 +53,25 @@ func Example() {
 	if err := g.Run(ctx); err != nil {
 		log.ErrorContext(ctx, "group stopped", "err", err)
 	}
+}
+
+// A server with TLS and a virtual host per application, as managed ones have.
+// The port is 5671 unless Config.Port sets another.
+func ExampleDial() {
+	ctx := context.Background()
+	log := slog.Default()
+	conn, err := rabbitmq.Dial(rabbitmq.Config{
+		User:     os.Getenv("RABBITMQ_USER"),
+		Password: os.Getenv("RABBITMQ_PASSWORD"),
+		Host:     "rabbit.example.com",
+		VHost:    "orders",
+		TLS:      &tls.Config{}, // trusts the CAs of the system
+	})
+	if err != nil {
+		log.ErrorContext(ctx, "dial", "err", err)
+		return
+	}
+	defer func() { _ = conn.Close() }()
 }
 
 // Publish sends a message to the exchange of its Topic under the routing key

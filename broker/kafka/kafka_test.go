@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,6 +121,9 @@ type countHandler struct {
 	n *atomic.Int64
 }
 
+// Enabled turns on every level: slog.DiscardHandler has them off.
+func (h countHandler) Enabled(context.Context, slog.Level) bool { return true }
+
 func (h countHandler) Handle(context.Context, slog.Record) error {
 	h.n.Add(1)
 	return nil
@@ -137,8 +141,9 @@ func TestConsumeReturnsWhenReaderClosed(t *testing.T) {
 		t.Fatalf("NewConsumer: %v", err)
 	}
 	r := kgo.NewReader(kgo.ReaderConfig{Brokers: []string{"127.0.0.1:1"}, Topic: "t"})
-	if err := r.Close(); err != nil {
-		t.Fatalf("close reader: %v", err)
+	c.readers = append(c.readers, r)
+	if err := c.Stop(t.Context()); err != nil {
+		t.Fatalf("stop: %v", err)
 	}
 
 	done := make(chan struct{})
@@ -154,6 +159,56 @@ func TestConsumeReturnsWhenReaderClosed(t *testing.T) {
 	if n := logged.Load(); n != 0 {
 		t.Errorf("logged %d records for a closed reader, want 0", n)
 	}
+}
+
+// TestConsumeOutlivesDroppedConnections checks that a broker that takes a
+// connection and drops it, as one behind a proxy does while it restarts, does
+// not end the reader: FetchMessage reports io.EOF then too, with the reader
+// still open.
+func TestConsumeOutlivesDroppedConnections(t *testing.T) {
+	is := is.New(t)
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	is.NoErr(err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 1024))
+			_ = conn.Close()
+		}
+	}()
+
+	var logged atomic.Int64
+	brokers := []string{l.Addr().String()}
+	c, err := NewConsumer(slog.New(countHandler{Handler: slog.DiscardHandler, n: &logged}),
+		Config{Brokers: brokers}, ConsumerConfig{Topic: "t", Group: "g"}, noopHandler)
+	is.NoErr(err)
+	r := kgo.NewReader(kgo.ReaderConfig{
+		Brokers: brokers, Topic: "t", GroupID: "g", JoinGroupBackoff: time.Millisecond,
+	})
+	c.readers = append(c.readers, r)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.consume(t.Context(), r)
+	}()
+	deadline := time.After(10 * time.Second)
+	for logged.Load() < 3 {
+		select {
+		case <-done:
+			t.Fatal("consume ended with the reader open")
+		case <-deadline:
+			t.Fatal("no fetch errors logged")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	is.NoErr(c.Stop(t.Context()))
+	<-done
 }
 
 func TestPublishTooLargeIsPermanent(t *testing.T) {

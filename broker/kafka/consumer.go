@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -44,6 +44,7 @@ type ConsumerConfig struct {
 type Consumer struct {
 	log     *slog.Logger
 	brokers []string
+	dialer  *kgo.Dialer
 	cfg     ConsumerConfig
 	run     consume.Config // what the options set; the runner is built of it
 	runner  *consume.Runner
@@ -70,9 +71,13 @@ func NewConsumer(log *slog.Logger, cfg Config, ccfg ConsumerConfig, h broker.Han
 	if ccfg.Group == "" {
 		return nil, errors.New("kafka: new consumer: group is required")
 	}
+	d, err := cfg.dialer()
+	if err != nil {
+		return nil, fmt.Errorf("kafka: new consumer: %w", err)
+	}
 	ccfg.Name = cmp.Or(ccfg.Name, ccfg.Group)
 	ccfg.Concurrency = max(ccfg.Concurrency, 1)
-	c := &Consumer{log: log, brokers: cfg.Brokers, cfg: ccfg, run: consume.Config{
+	c := &Consumer{log: log, brokers: cfg.Brokers, dialer: d, cfg: ccfg, run: consume.Config{
 		Log:            log,
 		Name:           ccfg.Name,
 		System:         "kafka",
@@ -98,6 +103,7 @@ func (c *Consumer) Start(ctx context.Context) error {
 	for range c.cfg.Concurrency {
 		r := kgo.NewReader(kgo.ReaderConfig{
 			Brokers: c.brokers,
+			Dialer:  c.dialer,
 			GroupID: c.cfg.Group,
 			Topic:   c.cfg.Topic,
 		})
@@ -149,6 +155,13 @@ func (c *Consumer) close() {
 	c.readers = nil
 }
 
+// stopped reports whether the readers are closed for good.
+func (c *Consumer) stopped() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
 // consume fetches records one at a time (FetchMessage does not auto-commit) and
 // handles each: the at-least-once loop. It returns when ctx is canceled or the
 // consumer stops.
@@ -156,8 +169,9 @@ func (c *Consumer) consume(ctx context.Context, r *kgo.Reader) {
 	for {
 		msg, err := r.FetchMessage(ctx)
 		if err != nil {
-			// Shutdown: ctx canceled, or Stop closed the reader (io.EOF).
-			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
+			// The error does not tell a shutdown: io.EOF is a closed reader, and
+			// also a broker that drops the connections.
+			if ctx.Err() != nil || c.stopped() {
 				return
 			}
 			c.log.ErrorContext(ctx, "kafka consumer: fetch", "consumer", c.cfg.Name, "err", err)

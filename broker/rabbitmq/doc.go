@@ -48,6 +48,22 @@
 //	if err != nil { /* ... */ }
 //	group.Add(cons) // a worker.Runnable; Start blocks until ctx is canceled
 //
+// # Connection
+//
+// By default Dial connects in plain text to the virtual host "/". Config.TLS
+// encrypts the connection and checks the server, and Config.VHost names another
+// virtual host:
+//
+//	conn, err := rabbitmq.Dial(rabbitmq.Config{
+//	    User: user, Password: password, Host: "rabbit.example.com",
+//	    VHost: "orders",
+//	    TLS:   &tls.Config{},
+//	})
+//
+// An empty tls.Config trusts the CAs of the system. Set RootCAs for a server
+// with a certificate of a private CA, and Certificates for a server that asks
+// the client for one; the login is the user and the password in any case.
+//
 // # Failed messages
 //
 // A failed message is retried in place (see broker), not requeued: a requeue
@@ -118,8 +134,8 @@
 //
 // # Config
 //
-//   - Config: connection settings User, Password, Host and Port; the default
-//     virtual host.
+//   - Config: connection settings User, Password, Host, Port (default 5672,
+//     with TLS 5671), VHost (default "/") and TLS (nil → plain text).
 //   - Publisher: NewPublisher(conn, PublisherConfig, opts...); runs in
 //     confirm mode for at-least-once delivery. PublisherConfig fields: Source
 //     (required; the CloudEvents source stamped on messages that carry none),
