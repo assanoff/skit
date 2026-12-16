@@ -28,15 +28,12 @@
 // consumer of a broker decodes a delivered message into an Event and decides
 // the fate of the message by the error:
 //
-//	func(ctx context.Context, m broker.Message) broker.Action {
+//	func(ctx context.Context, m broker.Message) error {
 //	    var ev auditbus.Event
 //	    if err := json.Unmarshal(m.Data, &ev); err != nil {
-//	        return broker.Discard
+//	        return broker.Permanent(err) // it never decodes
 //	    }
-//	    if err := auditbus.Record(ctx, core, ev); err != nil {
-//	        return broker.Requeue
-//	    }
-//	    return broker.Ack
+//	    return auditbus.Record(ctx, core, ev)
 //	}
 //
 // auditqueue uses Record the same way for the tasks of its queue.

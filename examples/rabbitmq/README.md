@@ -59,8 +59,8 @@ curl -u guest:guest -H 'content-type: application/json' \
 # the service: level=INFO msg="order paid" order_id=5GSTFKLCVPVA5QXXNYIW6M2XHD
 ```
 
-A payment that names no order is discarded with a warning: delivered again, it
-would fail again. Read the event of the order:
+A payment that names no order is given up on, with an error in the log:
+delivered again, it would fail again. Read the event of the order:
 
 ```sh
 curl -u guest:guest -H 'content-type: application/json' \

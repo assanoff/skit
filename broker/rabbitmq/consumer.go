@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -21,6 +22,11 @@ import (
 // in. A publisher derives a key of its own (WithRoutingKey) and sends this
 // header on as an AMQP header, like any other header of the message.
 const RoutingKeyHeader = "routing-key"
+
+// maxHold is how long a consumer retries a message before it requeues it.
+// RabbitMQ closes the channel of a consumer that keeps a delivery without an
+// ack for 30 minutes (consumer_timeout), so the message goes back well before.
+const maxHold = 15 * time.Minute
 
 // ConsumerConfig configures a Consumer.
 type ConsumerConfig struct {
@@ -53,21 +59,25 @@ type ConsumerConfig struct {
 // dispatches them to a broker.Handler. It implements worker.Runnable: Start
 // blocks until the context is canceled (or Stop is called), then drains.
 type Consumer struct {
-	log     *slog.Logger
-	cfg     ConsumerConfig
-	env     broker.Envelope
-	handler broker.Handler
-	rc      *rmq.Consumer
-	once    sync.Once
+	log    *slog.Logger
+	cfg    ConsumerConfig
+	run    consume.Config // what the options set; the runner is built of it
+	runner *consume.Runner
+	rc     *rmq.Consumer
+	once   sync.Once
 }
 
-// NewConsumer builds a Consumer of h. Every message h handles is a consumer
-// span in the trace the message was created in and, with cfg.Metrics, a
-// record in skit_broker_*; a panic of h requeues the message. Start declares
-// the topology (exchange, queue, bindings) and consumes; until then a message
-// published to the exchange has no queue to land in. Register it on a
-// worker.Group like any other Runnable. The envelope is broker.CloudEvents{}
-// unless WithEnvelope sets another.
+// NewConsumer builds a Consumer of h. The error of h decides what happens to a
+// message (see broker.Handler): a failed one is retried in place, and its
+// handler goroutine waits (WithBackoff); one given up on goes to the dead
+// letters (WithDeadLetter). Every attempt of h at a message is a consumer span
+// in the trace the message was created in and, with cfg.Metrics, a record in
+// skit_broker_*. The envelope is broker.CloudEvents{} unless WithEnvelope sets
+// another.
+//
+// Start declares the topology (exchange, queue, bindings) and consumes; until
+// then a message published to the exchange has no queue to land in. Register
+// the Consumer on a worker.Group like any other Runnable.
 func NewConsumer(log *slog.Logger, conn *Conn, cfg ConsumerConfig, h broker.Handler, opts ...ConsumerOption) (*Consumer, error) {
 	if cfg.Queue == "" {
 		return nil, errors.New("rabbitmq: new consumer: queue is required")
@@ -101,16 +111,20 @@ func NewConsumer(log *slog.Logger, conn *Conn, cfg ConsumerConfig, h broker.Hand
 	if err != nil {
 		return nil, fmt.Errorf("rabbitmq: new consumer: %w", err)
 	}
-	h = consume.Instrument(h, consume.InstrumentConfig{
-		Consumer:       cfg.Name,
+	c := &Consumer{log: log, cfg: cfg, rc: rc, run: consume.Config{
+		Log:            log,
+		Name:           cfg.Name,
 		System:         "rabbitmq",
+		Envelope:       broker.CloudEvents{},
+		Handler:        h,
+		Hold:           maxHold,
 		Metrics:        cfg.Metrics,
 		TracerProvider: cfg.TracerProvider,
-	})
-	c := &Consumer{log: log, cfg: cfg, env: broker.CloudEvents{}, handler: h, rc: rc}
+	}}
 	for _, opt := range opts {
 		opt.applyConsumer(c)
 	}
+	c.runner = consume.New(c.run)
 	return c, nil
 }
 
@@ -151,30 +165,30 @@ func (c *Consumer) Stop(context.Context) error {
 	return nil
 }
 
+// close ends the retries first: rc.Close waits for the handlers.
 func (c *Consumer) close() {
-	c.once.Do(func() { c.rc.Close() })
+	c.once.Do(func() {
+		c.runner.Stop()
+		c.rc.Close()
+	})
 }
 
-// dispatch unpacks one delivery into a broker.Message and runs the
-// instrumented handler under panic recovery, mapping the broker.Action back to
-// an rmq.Action. A delivery the envelope rejects is discarded (nack without
-// requeue): requeuing it would loop forever, and a dead-letter exchange of the
-// queue receives it.
+// dispatch takes one delivery through the handler and tells the broker what to
+// do with it.
 func (c *Consumer) dispatch(ctx context.Context, d rmq.Delivery) rmq.Action {
-	action := consume.Process(ctx, c.log, c.cfg.Name, c.env, consume.Delivery{
+	return toAction(c.runner.Handle(ctx, consume.Delivery{
 		Body:    d.Body,
 		Headers: headers(d.Headers, d.ContentType, d.RoutingKey),
 		Topic:   d.Exchange,
-	}, c.handler)
-	return toAction(action)
+	}))
 }
 
-// toAction maps a broker.Action onto the go-rabbitmq delivery action.
-func toAction(a broker.Action) rmq.Action {
-	switch a {
-	case broker.Requeue:
+// toAction maps a verdict onto the go-rabbitmq delivery action.
+func toAction(v consume.Verdict) rmq.Action {
+	switch v {
+	case consume.Return:
 		return rmq.NackRequeue
-	case broker.Discard:
+	case consume.Discard:
 		return rmq.NackDiscard
 	default:
 		return rmq.Ack

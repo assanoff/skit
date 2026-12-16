@@ -41,32 +41,27 @@ func Example() {
 // into an Event, and the error of the write decides the fate of the message.
 func ExampleRecord() {
 	core := auditlog.NewCore(nil, audittest.NewStore())
-	handle := func(ctx context.Context, m broker.Message) broker.Action {
+	handle := func(ctx context.Context, m broker.Message) error {
 		var ev auditbus.Event
 		if err := json.Unmarshal(m.Data, &ev); err != nil {
-			return broker.Discard // it never decodes
+			return broker.Permanent(err) // it never decodes
 		}
-		if err := auditbus.Record(ctx, core, ev); err != nil {
-			return broker.Requeue // a later delivery may succeed
-		}
-		return broker.Ack
+		return auditbus.Record(ctx, core, ev) // a later attempt may succeed
 	}
 
-	verdict := map[broker.Action]string{
-		broker.Ack: "ack", broker.Requeue: "requeue", broker.Discard: "discard",
-	}
 	ctx := context.Background()
 	for _, data := range []string{
 		`{"model_type":"widget","model_id":"w-1","payload":{"name":"gear"}}`,
 		`{"model_type":`,
 	} {
-		fmt.Println(verdict[handle(ctx, broker.Message{Data: []byte(data)})])
+		err := handle(ctx, broker.Message{Data: []byte(data)})
+		fmt.Println("recorded:", err == nil, "given up:", broker.IsPermanent(err))
 	}
 
 	last, err := core.QueryLastByModelID(ctx, "widget", "w-1")
 	fmt.Println(last.Version, string(bytes.TrimSpace(last.Payload)), err)
 	// Output:
-	// ack
-	// discard
+	// recorded: true given up: false
+	// recorded: false given up: true
 	// 1 {"name":"gear"} <nil>
 }

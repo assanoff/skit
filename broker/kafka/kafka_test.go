@@ -19,6 +19,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"github.com/assanoff/skit/broker"
+	"github.com/assanoff/skit/broker/internal/consume"
 	"github.com/assanoff/skit/worker"
 )
 
@@ -29,8 +30,8 @@ func testLog() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-func noopHandler(context.Context, broker.Message) broker.Action {
-	return broker.Ack
+func noopHandler(context.Context, broker.Message) error {
+	return nil
 }
 
 func TestNewConsumerValidates(t *testing.T) {
@@ -80,7 +81,9 @@ func TestConsumerInstrumentsHandler(t *testing.T) {
 	}, noopHandler)
 	is.NoErr(err)
 
-	is.Equal(c.dispatch(t.Context(), broker.Message{ID: "1", Topic: "orders"}), broker.Ack)
+	body, _, err := broker.CloudEvents{}.Marshal(broker.Message{ID: "1", Type: "order.paid"})
+	is.NoErr(err)
+	is.Equal(c.runner.Handle(t.Context(), consume.Delivery{Body: body, Topic: "orders"}), consume.Done)
 
 	is.NoErr(testutil.GatherAndCompare(reg, strings.NewReader(consumedWant), "skit_broker_consumed_total"))
 	spans := rec.Ended()

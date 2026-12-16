@@ -41,9 +41,9 @@ func Example() {
 	// e-1 widget.created {"id":"w-1"} <nil>
 }
 
-// A Handler returns the verdict on a delivery: Ack drops it, Requeue has the
-// broker deliver it again, Discard drops it or sends it to a dead-letter
-// exchange.
+// The error of a Handler decides what happens to the message: nil drops it, a
+// Permanent error sends it to the dead letters, any other error has the handler
+// run on it again later.
 func ExampleHandler() {
 	errDown := errors.New("billing is down")
 	charge := func(id string) error {
@@ -52,30 +52,25 @@ func ExampleHandler() {
 		}
 		return nil
 	}
-	h := func(_ context.Context, m broker.Message) broker.Action {
+	var h broker.Handler = func(_ context.Context, m broker.Message) error {
 		var v struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(m.Data, &v); err != nil {
-			return broker.Discard // it never decodes
+			return broker.Permanent(err) // it never decodes
 		}
-		if err := charge(v.ID); err != nil {
-			return broker.Requeue // a later delivery may succeed
-		}
-		return broker.Ack
+		return charge(v.ID) // a later attempt may succeed
 	}
 
-	verdict := map[broker.Action]string{
-		broker.Ack: "ack", broker.Requeue: "requeue", broker.Discard: "discard",
-	}
 	ctx := context.Background()
 	for _, data := range []string{`{"id":"w-1"}`, `{"id":"w-2"}`, `{"id":`} {
-		fmt.Println(data, verdict[h(ctx, broker.Message{Data: []byte(data)})])
+		err := h(ctx, broker.Message{Data: []byte(data)})
+		fmt.Println(data, "failed:", err != nil, "for good:", broker.IsPermanent(err))
 	}
 	// Output:
-	// {"id":"w-1"} ack
-	// {"id":"w-2"} requeue
-	// {"id": discard
+	// {"id":"w-1"} failed: false for good: false
+	// {"id":"w-2"} failed: true for good: false
+	// {"id": failed: true for good: true
 }
 
 // Permanent marks an error no retry fixes: the message itself cannot be

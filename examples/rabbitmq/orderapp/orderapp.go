@@ -3,6 +3,7 @@ package orderapp
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -51,14 +52,16 @@ func (a *App) Create(ctx context.Context, o Order) error {
 }
 
 // HandlePaid consumes the event payment.paid. A payment that names no order
-// is discarded: delivered again, it would fail again.
-func (a *App) HandlePaid(ctx context.Context, m broker.Message) broker.Action {
+// is given up on: delivered again, it would fail again. The consumer logs the
+// error.
+func (a *App) HandlePaid(ctx context.Context, m broker.Message) error {
 	var p payment
-	if err := json.Unmarshal(m.Data, &p); err != nil || p.OrderID == "" {
-		a.log.WarnContext(ctx, "orderapp: a payment without an order",
-			"event_id", m.ID, "err", err)
-		return broker.Discard
+	if err := json.Unmarshal(m.Data, &p); err != nil {
+		return broker.Permanent(fmt.Errorf("orderapp: payment: %w", err))
+	}
+	if p.OrderID == "" {
+		return broker.Permanent(errors.New("orderapp: a payment without an order"))
 	}
 	a.log.InfoContext(ctx, "order paid", "order_id", p.OrderID)
-	return broker.Ack
+	return nil
 }

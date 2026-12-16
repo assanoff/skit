@@ -2,8 +2,10 @@ package kafka_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/assanoff/skit/broker"
 	"github.com/assanoff/skit/broker/kafka"
 	"github.com/assanoff/skit/internal/brokertest"
+	"github.com/assanoff/skit/retry"
 )
 
 // TestPublishConsume sends records through a real Kafka one by one, as the
@@ -60,9 +63,9 @@ func TestPublishConsume(t *testing.T) {
 	got := make(chan broker.Message, n+2)
 	cons, err := kafka.NewConsumer(slog.New(slog.DiscardHandler), cfg, kafka.ConsumerConfig{
 		Topic: "widgets", Group: "test",
-	}, func(_ context.Context, m broker.Message) broker.Action {
+	}, func(_ context.Context, m broker.Message) error {
 		got <- m
-		return broker.Ack
+		return nil
 	})
 	is.NoErr(err)
 	done := make(chan error, 1)
@@ -106,6 +109,120 @@ func TestPublishConsume(t *testing.T) {
 	is.Equal(first(t, ceGot).ID, ce.ID)
 }
 
+// TestRetryAndDeadLetter fails messages through a real Kafka. A message that
+// fails for a while holds its partition and is handled in the end, whatever the
+// number of attempts. One the handler gives up on goes to the dead-letter topic
+// with its cause, and one that fails when the consumer stops goes to the next
+// consumer of the group.
+func TestRetryAndDeadLetter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test requires docker")
+	}
+
+	is := is.New(t)
+	ctx := t.Context()
+	cfg := kafka.Config{Brokers: []string{brokertest.Kafka(ctx, t)}}
+	pub, err := kafka.NewPublisher(cfg, kafka.PublisherConfig{Source: "test"})
+	is.NoErr(err)
+	t.Cleanup(func() { _ = pub.Close() })
+	msg := func(id, typ string) broker.Message {
+		return broker.Message{ID: id, Type: typ, Topic: "orders", Data: []byte(`{"n":1}`)}
+	}
+	dead := msg("0", "order.paid")
+	dead.Topic = "orders.dead"
+	createTopic(t, pub, dead)
+	createTopic(t, pub, msg("0", "order.paid"))
+	for _, m := range []broker.Message{
+		msg("1", "order.flaky"), msg("2", "order.bad"), msg("3", "order.paid"), msg("4", "order.stuck"),
+	} {
+		is.NoErr(pub.Publish(ctx, m))
+	}
+
+	handled := make(chan string, 64)
+	stuck := make(chan struct{}, 64)
+	flaky := 0
+	h := func(_ context.Context, m broker.Message) error {
+		switch m.Type {
+		case "order.flaky":
+			if flaky++; flaky <= 12 {
+				return errors.New("db is down")
+			}
+		case "order.bad":
+			return broker.Permanent(errors.New("no such order"))
+		case "order.stuck":
+			stuck <- struct{}{}
+			return errors.New("db is down")
+		}
+		handled <- m.ID
+		return nil
+	}
+	start := func(h broker.Handler) (*kafka.Consumer, <-chan error) {
+		cons, err := kafka.NewConsumer(slog.New(slog.DiscardHandler), cfg,
+			kafka.ConsumerConfig{Topic: "orders", Group: "billing"}, h,
+			kafka.WithBackoff(retry.Backoff{Base: time.Millisecond, Max: 20 * time.Millisecond}),
+			kafka.WithDeadLetter(broker.DeadLetterTo(pub, "orders.dead")))
+		is.NoErr(err)
+		done := make(chan error, 1)
+		go func() { done <- cons.Start(ctx) }()
+		return cons, done
+	}
+	cons, _ := start(h)
+
+	var got []string
+	for !slices.Contains(got, "3") {
+		if id := next(t, handled); !slices.Contains(got, id) {
+			got = append(got, id) // createTopic sends 0 until the topic is there
+		}
+	}
+	is.Equal(got, []string{"0", "1", "3"}) // in order, 2 given up on
+	is.Equal(flaky, 13)
+	next(t, stuck)
+	is.NoErr(cons.Stop(ctx)) // the consumer keeps failing message 4
+
+	rescued := make(chan string, 64)
+	_, done := start(func(_ context.Context, m broker.Message) error {
+		rescued <- m.ID
+		return nil
+	})
+	t.Cleanup(func() { <-done })
+	is.Equal(next(t, rescued), "4") // the first one not handled
+
+	r := kgo.NewReader(kgo.ReaderConfig{Brokers: cfg.Brokers, Topic: "orders.dead"})
+	t.Cleanup(func() { _ = r.Close() })
+	readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		rec, err := r.ReadMessage(readCtx)
+		is.NoErr(err)
+		m, err := broker.CloudEvents{}.Unmarshal(rec.Value, nil)
+		is.NoErr(err)
+		if m.ID == "0" {
+			continue
+		}
+		is.Equal(m.ID, "2")
+		is.Equal(string(m.Data), `{"n":1}`)
+		headers := make(map[string]string)
+		for _, h := range rec.Headers {
+			headers[h.Key] = string(h.Value)
+		}
+		is.Equal(headers[broker.DeadLetterTopicHeader], "orders")
+		is.Equal(headers[broker.DeadLetterErrorHeader], "no such order")
+		break
+	}
+}
+
+// next returns the next value of ch.
+func next[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(30 * time.Second):
+		t.Fatal("nothing received")
+	}
+	panic("unreachable")
+}
+
 // consume starts a consumer of the group on the topic widgets.raw and returns
 // the channel of the messages it handles.
 func consume(
@@ -114,9 +231,9 @@ func consume(
 ) <-chan broker.Message {
 	t.Helper()
 	got := make(chan broker.Message, 8)
-	h := func(_ context.Context, m broker.Message) broker.Action {
+	h := func(_ context.Context, m broker.Message) error {
 		got <- m
-		return broker.Ack
+		return nil
 	}
 	ccfg := kafka.ConsumerConfig{Topic: "widgets.raw", Group: group}
 	cons, err := kafka.NewConsumer(slog.New(slog.DiscardHandler), cfg, ccfg, h, opts...)

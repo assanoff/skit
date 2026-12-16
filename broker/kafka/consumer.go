@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	kgo "github.com/segmentio/kafka-go"
@@ -16,14 +15,6 @@ import (
 	"github.com/assanoff/skit/broker"
 	"github.com/assanoff/skit/broker/internal/consume"
 )
-
-// maxRetries bounds how many times a broker.Requeue verdict retries the same
-// record in place before it is committed (dropped) to unblock the partition.
-// Add a dead-letter topic for real poison-message handling.
-const maxRetries = 5
-
-// retryBackoff is the wait between in-place retries of a requeued record.
-const retryBackoff = time.Second
 
 // ConsumerConfig configures a Consumer.
 type ConsumerConfig struct {
@@ -54,18 +45,21 @@ type Consumer struct {
 	log     *slog.Logger
 	brokers []string
 	cfg     ConsumerConfig
-	env     broker.Envelope
-	handler broker.Handler
+	run     consume.Config // what the options set; the runner is built of it
+	runner  *consume.Runner
 
 	mu      sync.Mutex
 	readers []*kgo.Reader
 	closed  bool
 }
 
-// NewConsumer builds a Consumer of h on the brokers of cfg. Every attempt of h
-// at a record is a consumer span in the trace the message was created in and,
-// with ccfg.Metrics, a record in skit_broker_*; a panic of h retries the record.
-// The envelope is broker.CloudEvents{} unless WithEnvelope sets another.
+// NewConsumer builds a Consumer of h on the brokers of cfg. The error of h
+// decides what happens to a message (see broker.Handler): a failed one is
+// retried in place, and its partition waits (WithBackoff); one given up on goes
+// to the dead letters (WithDeadLetter). Every attempt of h at a message is a
+// consumer span in the trace the message was created in and, with
+// ccfg.Metrics, a record in skit_broker_*. The envelope is
+// broker.CloudEvents{} unless WithEnvelope sets another.
 func NewConsumer(log *slog.Logger, cfg Config, ccfg ConsumerConfig, h broker.Handler, opts ...ConsumerOption) (*Consumer, error) {
 	if len(cfg.Brokers) == 0 {
 		return nil, errors.New("kafka: new consumer: brokers are required")
@@ -78,16 +72,19 @@ func NewConsumer(log *slog.Logger, cfg Config, ccfg ConsumerConfig, h broker.Han
 	}
 	ccfg.Name = cmp.Or(ccfg.Name, ccfg.Group)
 	ccfg.Concurrency = max(ccfg.Concurrency, 1)
-	h = consume.Instrument(h, consume.InstrumentConfig{
-		Consumer:       ccfg.Name,
+	c := &Consumer{log: log, brokers: cfg.Brokers, cfg: ccfg, run: consume.Config{
+		Log:            log,
+		Name:           ccfg.Name,
 		System:         "kafka",
+		Envelope:       broker.CloudEvents{},
+		Handler:        h,
 		Metrics:        ccfg.Metrics,
 		TracerProvider: ccfg.TracerProvider,
-	})
-	c := &Consumer{log: log, brokers: cfg.Brokers, cfg: ccfg, env: broker.CloudEvents{}, handler: h}
+	}}
 	for _, opt := range opts {
 		opt.applyConsumer(c)
 	}
+	c.runner = consume.New(c.run)
 	return c, nil
 }
 
@@ -131,16 +128,18 @@ func (c *Consumer) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop closes the readers, unblocking Start.
+// Stop ends the retries and closes the readers.
 func (c *Consumer) Stop(context.Context) error {
 	c.close()
 	return nil
 }
 
-// close closes every reader and marks the consumer closed. It is idempotent
-// (kafka-go Reader.Close is safe to call twice) and, together with the closed
-// check in Start, guarantees no reader is leaked when Stop races reader startup.
+// close ends the retries, closes every reader and marks the consumer closed. It
+// is idempotent (kafka-go Reader.Close is safe to call twice) and, together with
+// the closed check in Start, guarantees no reader is leaked when Stop races
+// reader startup.
 func (c *Consumer) close() {
+	c.runner.Stop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closed = true
@@ -150,9 +149,9 @@ func (c *Consumer) close() {
 	c.readers = nil
 }
 
-// consume leases records one at a time (FetchMessage does not auto-commit),
-// runs the handler, and commits the offset only on a terminal verdict — the
-// at-least-once loop. It returns when ctx is canceled or the reader is closed.
+// consume fetches records one at a time (FetchMessage does not auto-commit) and
+// handles each: the at-least-once loop. It returns when ctx is canceled or the
+// consumer stops.
 func (c *Consumer) consume(ctx context.Context, r *kgo.Reader) {
 	for {
 		msg, err := r.FetchMessage(ctx)
@@ -164,52 +163,28 @@ func (c *Consumer) consume(ctx context.Context, r *kgo.Reader) {
 			c.log.ErrorContext(ctx, "kafka consumer: fetch", "consumer", c.cfg.Name, "err", err)
 			continue
 		}
-		c.handle(ctx, r, msg)
-	}
-}
-
-// handle unpacks one record and drives the handler, committing the offset once
-// the record reaches a terminal state (Ack, Discard, or a Requeue that exhausts
-// its retries). A record the envelope rejects is committed (dropped) with a
-// warning — retrying it would loop forever.
-func (c *Consumer) handle(ctx context.Context, r *kgo.Reader, msg kgo.Message) {
-	m, err := consume.Decode(c.env, consume.Delivery{
-		Body:    msg.Value,
-		Headers: headers(msg.Headers),
-		Topic:   msg.Topic,
-	})
-	if err != nil {
-		c.log.WarnContext(ctx, "kafka consumer: malformed message, dropping",
-			"consumer", c.cfg.Name, "err", err, "offset", msg.Offset)
-		c.commit(ctx, r, msg)
-		return
-	}
-
-	for attempt := 0; ; attempt++ {
-		switch c.dispatch(ctx, m) {
-		case broker.Requeue:
-			if attempt >= maxRetries {
-				c.log.ErrorContext(ctx, "kafka consumer: retries exhausted, dropping (add a dead-letter topic)",
-					"consumer", c.cfg.Name, "message_id", m.ID, "offset", msg.Offset)
-				c.commit(ctx, r, msg)
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return // shutdown: leave uncommitted so it is redelivered
-			case <-time.After(retryBackoff):
-			}
-		default: // Ack or Discard: terminal
-			c.commit(ctx, r, msg)
+		if !c.handle(ctx, r, msg) {
 			return
 		}
 	}
 }
 
-// dispatch runs the instrumented handler under panic recovery, defaulting to
-// Requeue on panic so the record is retried rather than silently dropped.
-func (c *Consumer) dispatch(ctx context.Context, m broker.Message) broker.Action {
-	return consume.Guard(ctx, c.log, c.cfg.Name, m, c.handler)
+// handle takes one record through the handler and commits its offset once the
+// message is handled or given up on. It reports false when the consumer stops
+// before that: the record stays uncommitted, so the group gets it again, and
+// nothing after it may be committed.
+func (c *Consumer) handle(ctx context.Context, r *kgo.Reader, msg kgo.Message) bool {
+	verdict := c.runner.Handle(ctx, consume.Delivery{
+		Body:    msg.Value,
+		Headers: headers(msg.Headers),
+		Topic:   msg.Topic,
+		LogArgs: []any{"partition", msg.Partition, "offset", msg.Offset},
+	})
+	if verdict == consume.Return {
+		return false
+	}
+	c.commit(ctx, r, msg)
+	return true
 }
 
 func (c *Consumer) commit(ctx context.Context, r *kgo.Reader, msg kgo.Message) {

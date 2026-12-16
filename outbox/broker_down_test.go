@@ -126,15 +126,15 @@ func newDeliveries() *deliveries {
 	return &deliveries{byID: map[string]int{}, pings: make(chan struct{}, 64)}
 }
 
-func (d *deliveries) handle(_ context.Context, m broker.Message) broker.Action {
+func (d *deliveries) handle(_ context.Context, m broker.Message) error {
 	if m.Type == "ping" {
 		d.pings <- struct{}{}
-		return broker.Ack
+		return nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.byID[m.ID]++
-	return broker.Ack
+	return nil
 }
 
 func (d *deliveries) unique() int {

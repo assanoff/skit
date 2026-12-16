@@ -41,12 +41,36 @@
 //	    RoutingKeys:    []string{"widget.created"},
 //	    Metrics:        reg,
 //	    TracerProvider: tp,
-//	}, func(ctx context.Context, m broker.Message) broker.Action {
+//	}, func(ctx context.Context, m broker.Message) error {
 //	    // ... process m ...
-//	    return broker.Ack
+//	    return nil
 //	})
 //	if err != nil { /* ... */ }
 //	group.Add(cons) // a worker.Runnable; Start blocks until ctx is canceled
+//
+// # Failed messages
+//
+// A failed message is retried in place (see broker), not requeued: a requeue
+// would bring it back at once, again and again. It takes one handler goroutine
+// meanwhile; raise Concurrency for the others to go on. WithBackoff sets the
+// pauses and the limit of attempts; by default there is none.
+//
+// RabbitMQ closes the channel of a consumer that keeps a delivery without an
+// ack for 30 minutes (consumer_timeout), so the consumer requeues a message it
+// has retried for 15 minutes, and its attempts start over. In a longer outage
+// the server may still close the channel, with the messages that wait in the
+// prefetch of the consumer; the consumer reconnects, and those messages are
+// delivered again.
+//
+// A message the consumer gives up on goes to WithDeadLetter. Without it the
+// delivery is rejected (nack without requeue), and the dead-letter exchange of
+// the queue receives it. That exchange is set on the server, by a policy:
+//
+//	rabbitmqctl set_policy dead '^orders\.' '{"dead-letter-exchange":"orders.dead"}'
+//
+// The broker keeps the message but not the error; WithDeadLetter with
+// broker.DeadLetterTo keeps both. With neither, the message is lost and only
+// the log has its error.
 //
 // # Routing key
 //
@@ -102,12 +126,10 @@
 //     TracerProvider (nil → the global provider). Options: WithRoutingKey,
 //     WithEnvelope.
 //   - Consumer: NewConsumer(log, conn, ConsumerConfig, handler, opts...).
-//     Option: WithEnvelope. ConsumerConfig fields: Queue (required), Exchange
-//     (declared as a durable exchange of ExchangeKind), ExchangeKind (topic by
+//     Options: WithBackoff, WithDeadLetter, WithEnvelope. ConsumerConfig
+//     fields: Queue (required), Exchange (declared as a durable exchange of ExchangeKind), ExchangeKind (topic by
 //     default; direct, fanout, headers), RoutingKeys (default ["#"] when
 //     Exchange is set), Concurrency (default 1), Name (default Queue), Metrics
 //     (the skit_broker_* registry; nil — off), TracerProvider (nil → the
-//     global provider). A delivery the envelope rejects is discarded (nack
-//     without requeue, so a dead-letter exchange of the queue receives it); a
-//     panicking handler is recovered and the delivery is requeued.
+//     global provider).
 package rabbitmq

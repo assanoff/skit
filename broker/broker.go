@@ -43,18 +43,14 @@ type Publisher interface {
 	Publish(ctx context.Context, m Message) error
 }
 
-// Action is a consumer's verdict on a delivery, returned by a Handler.
-type Action int
-
-const (
-	// Ack acknowledges successful processing; the broker drops the message.
-	Ack Action = iota
-	// Requeue negatively acknowledges and asks the broker to redeliver later.
-	Requeue
-	// Discard negatively acknowledges without requeue (drop / dead-letter).
-	Discard
-)
-
-// Handler processes one received message and returns the broker Action. It must
-// be safe for concurrent use when the consumer runs with concurrency > 1.
-type Handler func(ctx context.Context, m Message) Action
+// Handler processes one received message; its error decides what happens to the
+// message. nil: the message is handled. An error marked by Permanent: no retry
+// fixes it, such as a payload that does not decode, so the message goes to the
+// dead letters. Any other error, and a panic: the consumer keeps the message
+// and runs the handler on it again after a pause, without limit by default, so
+// an outage of a dependency loses nothing.
+//
+// The consumer logs the error and marks the span with it: the handler need not
+// log it too. A Handler must be safe for concurrent use when the consumer runs
+// with concurrency > 1, and idempotent: delivery is at least once.
+type Handler func(ctx context.Context, m Message) error

@@ -248,7 +248,7 @@ func TestAddConsumerGeneratesBrokerAgnosticModule(t *testing.T) {
 			t.Errorf("consumer must be transport-agnostic but mentions %q:\n%s", transport, handler)
 		}
 	}
-	if !strings.Contains(handler, "func (c *Consumer) Handle(ctx context.Context, m broker.Message) broker.Action") {
+	if !strings.Contains(handler, "func (c *Consumer) Handle(ctx context.Context, m broker.Message) error") {
 		t.Errorf("consumer missing the broker.Handler method:\n%s", handler)
 	}
 

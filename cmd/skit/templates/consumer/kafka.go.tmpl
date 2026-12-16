@@ -15,6 +15,10 @@ import (
 // attempt at a record is recorded in skit_broker_* on reg (a nil reg turns the
 // metrics off) and as a span on tp, in the trace the message was created in. A
 // broker swap replaces this file; Handle in {{.Pkg}}.go stays untouched.
+//
+// Kafka has no dead letters of its own: a message Handle gives up on is lost but
+// for the error in the log. To keep it, pass a publisher here and add the option
+// kafka.WithDeadLetter(broker.DeadLetterTo(pub, opts.Topic+".{{.Pkg}}.dead")).
 func (c *Consumer) Runnable(cfg kafka.Config, opts config.ConsumerOpts, reg prometheus.Registerer, tp trace.TracerProvider) (*kafka.Consumer, error) {
 	return kafka.NewConsumer(c.log, cfg, kafka.ConsumerConfig{
 		Topic:          opts.Topic,

@@ -38,9 +38,9 @@ func Example() {
 		Exchange:    "widgets",
 		RoutingKeys: []string{"widget.created"},
 		Metrics:     metrics.New(),
-	}, func(ctx context.Context, m broker.Message) broker.Action {
+	}, func(ctx context.Context, m broker.Message) error {
 		log.InfoContext(ctx, "widget created", "id", m.ID, "data", string(m.Data))
-		return broker.Ack
+		return nil
 	})
 	if err != nil {
 		log.ErrorContext(ctx, "consumer", "err", err)

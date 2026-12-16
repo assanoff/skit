@@ -7,14 +7,14 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	rmq "github.com/wagslane/go-rabbitmq"
 
-	"github.com/assanoff/skit/broker"
+	"github.com/assanoff/skit/broker/internal/consume"
 )
 
 func TestToAction(t *testing.T) {
 	is := is.New(t)
-	is.Equal(toAction(broker.Ack), rmq.Ack)
-	is.Equal(toAction(broker.Requeue), rmq.NackRequeue)
-	is.Equal(toAction(broker.Discard), rmq.NackDiscard)
+	is.Equal(toAction(consume.Done), rmq.Ack)
+	is.Equal(toAction(consume.Return), rmq.NackRequeue)
+	is.Equal(toAction(consume.Discard), rmq.NackDiscard)
 }
 
 // The headers of a delivery are its string header values, its content type,

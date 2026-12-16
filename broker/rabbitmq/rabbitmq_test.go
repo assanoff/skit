@@ -2,6 +2,7 @@ package rabbitmq_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/assanoff/skit/broker"
 	"github.com/assanoff/skit/broker/rabbitmq"
 	"github.com/assanoff/skit/internal/brokertest"
+	"github.com/assanoff/skit/retry"
 )
 
 // TestPublishConsume sends JSON and binary data through a real RabbitMQ: the
@@ -188,6 +190,101 @@ func TestDefaultExchange(t *testing.T) {
 	is.Equal(m.Headers[rabbitmq.RoutingKeyHeader], "widget.*")
 }
 
+// TestRetryAndDeadLetter fails messages through a real RabbitMQ. A message that
+// fails for a while is handled in the end. One the handler gives up on goes to
+// the dead-letter func with its cause, and without the func to the dead-letter
+// exchange of the queue. A consumer that stops in the middle of the retries
+// stops at once and requeues the message for the next one.
+func TestRetryAndDeadLetter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test requires docker")
+	}
+
+	is := is.New(t)
+	ctx := t.Context()
+	c, cfg := brokertest.RabbitMQ(ctx, t)
+	conn, err := rabbitmq.Dial(cfg)
+	is.NoErr(err)
+	t.Cleanup(func() { _ = conn.Close() })
+	pub, err := rabbitmq.NewPublisher(conn, rabbitmq.PublisherConfig{Source: "test"})
+	is.NoErr(err)
+	t.Cleanup(func() { _ = pub.Close() })
+
+	dead := make(chan broker.Message, 64)
+	start(t, conn, rabbitmq.ConsumerConfig{Queue: "orders.dead", Exchange: "orders.dead"}, dead)
+	waitBound(t, pub, "orders.dead", dead)
+	code, _, err := c.Exec(ctx, []string{
+		"rabbitmqctl", "set_policy", "dead", "^orders.plain$", `{"dead-letter-exchange":"orders.dead"}`,
+	})
+	is.NoErr(err)
+	is.Equal(code, 0)
+
+	handled := make(chan broker.Message, 64)
+	stuck := make(chan broker.Message, 64)
+	flaky := 0
+	h := func(_ context.Context, m broker.Message) error {
+		switch m.Type {
+		case "order.flaky":
+			if flaky++; flaky <= 12 {
+				return errors.New("db is down")
+			}
+		case "order.bad":
+			return broker.Permanent(errors.New("no such order"))
+		case "order.stuck":
+			stuck <- m
+			return errors.New("db is down")
+		}
+		handled <- m
+		return nil
+	}
+	// run starts a consumer of its own queue, named like the exchange.
+	run := func(name string, h broker.Handler, opts ...rabbitmq.ConsumerOption) (*rabbitmq.Consumer, <-chan error) {
+		cons, err := rabbitmq.NewConsumer(slog.New(slog.DiscardHandler), conn,
+			rabbitmq.ConsumerConfig{Queue: name, Exchange: name}, h, opts...)
+		is.NoErr(err)
+		done := make(chan error, 1)
+		go func() { done <- cons.Start(ctx) }()
+		return cons, done
+	}
+	send := func(id, typ, topic string) {
+		is.NoErr(pub.Publish(ctx, broker.Message{ID: id, Type: typ, Topic: topic, Data: []byte(`{"n":1}`)}))
+	}
+
+	cons, done := run("orders", h,
+		rabbitmq.WithBackoff(retry.Backoff{Base: time.Millisecond, Max: 20 * time.Millisecond}),
+		rabbitmq.WithDeadLetter(broker.DeadLetterTo(pub, "orders.dead")))
+	waitBound(t, pub, "orders", handled)
+	send("1", "order.flaky", "orders")
+	send("2", "order.bad", "orders")
+	send("3", "order.paid", "orders")
+	is.Equal(receive(t, handled).ID, "1")
+	is.Equal(flaky, 13)
+	is.Equal(receive(t, handled).ID, "3")
+	m := receive(t, dead)
+	is.Equal(m.ID, "2")
+	is.Equal(string(m.Data), `{"n":1}`)
+	is.Equal(m.Headers[broker.DeadLetterTopicHeader], "orders")
+	is.Equal(m.Headers[broker.DeadLetterErrorHeader], "no such order")
+
+	send("4", "order.stuck", "orders")
+	receive(t, stuck)
+	stopped := time.Now()
+	is.NoErr(cons.Stop(ctx))
+	is.NoErr(<-done)
+	is.True(time.Since(stopped) < 5*time.Second) // the retries do not hold Stop
+	rescued := make(chan broker.Message, 64)
+	start(t, conn, rabbitmq.ConsumerConfig{Queue: "orders"}, rescued)
+	is.Equal(receive(t, rescued).ID, "4")
+
+	_, plainDone := run("orders.plain", h)
+	t.Cleanup(func() { <-plainDone })
+	waitBound(t, pub, "orders.plain", handled)
+	send("5", "order.bad", "orders.plain")
+	m = receive(t, dead)
+	is.Equal(m.ID, "5") // by the policy of the queue
+	is.Equal(m.Headers[broker.DeadLetterErrorHeader], "")
+}
+
 // start runs a consumer of cfg that sends every message to got until the test
 // ends.
 func start(t *testing.T, conn *rabbitmq.Conn, cfg rabbitmq.ConsumerConfig, got chan<- broker.Message) {
@@ -203,9 +300,9 @@ func start(t *testing.T, conn *rabbitmq.Conn, cfg rabbitmq.ConsumerConfig, got c
 
 // collect returns a handler that sends every message to got.
 func collect(got chan<- broker.Message) broker.Handler {
-	return func(_ context.Context, m broker.Message) broker.Action {
+	return func(_ context.Context, m broker.Message) error {
 		got <- m
-		return broker.Ack
+		return nil
 	}
 }
 

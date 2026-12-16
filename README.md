@@ -227,6 +227,11 @@ handler publishes it to the broker.
   so the same event can ship over any broker. `broker/rabbitmq` publishes
   CloudEvents v1.0 with publisher confirms and consumes them via a supervised
   `worker.Runnable`.
+- A consumer is a `broker.Handler`, the same over RabbitMQ and Kafka: its error
+  decides what happens to the message. `nil` — handled; `broker.Permanent(err)`
+  — given up, to the dead letters (`WithDeadLetter`); any other error — retried
+  in place with a growing pause, without limit by default, so an outage of the
+  database loses nothing.
 
 - Tracing flows end-to-end: the envelope captures the W3C trace context the
   event is created in (`otel.Carrier`), the handler carries it onto the broker

@@ -5,11 +5,25 @@
 // so application code depends only on broker.Message / Handler / Publisher
 // and never on the concrete transport.
 //
-// Semantics differ from AMQP where Kafka differs: delivery is at-least-once
-// (manual offset commit after a successful handler); there is no per-message
-// requeue, so a broker.Requeue verdict retries the same message in place, up to
-// 5 times a second apart, before it is committed (dropped) — add a dead-letter
-// topic for poison messages.
+// Delivery is at least once: the offset of a record is committed after its
+// handler succeeds.
+//
+// # Failed messages
+//
+// A failed message is retried in place (see broker): Kafka has no requeue of
+// one message, and the records of its partition behind it wait, so their order
+// holds. The other partitions of the consumer wait too when one reader has them
+// all: raise Concurrency. WithBackoff sets the pauses and the limit of
+// attempts; by default there is none, and nothing is lost.
+//
+// Kafka has no dead letters of its own. A message the consumer gives up on — a
+// broker.Permanent error, a message out of attempts, a record the envelope
+// rejects — goes to WithDeadLetter; without it the record is committed with an
+// error in the log, and the group never sees it again:
+//
+//	cons, err := kafka.NewConsumer(log, cfg, kafka.ConsumerConfig{
+//	    Topic: "orders", Group: "billing",
+//	}, h, kafka.WithDeadLetter(broker.DeadLetterTo(pub, "orders.billing.dead")))
 //
 // # Partition key
 //
@@ -49,8 +63,7 @@
 //
 // WithEnvelope sets the broker.Envelope of a publisher and of a consumer, the
 // same on both sides of a stream; the headers of the envelope, content-type
-// among them, travel as record headers. A consumer commits a record its
-// envelope rejects, with a warning.
+// among them, travel as record headers.
 //
 // # Config
 //
@@ -61,8 +74,8 @@
 //     that carry none), TracerProvider (nil → the global provider). Options:
 //     WithPartitionKey, WithEnvelope.
 //   - Consumer: NewConsumer(log, cfg, ConsumerConfig, handler, opts...).
-//     Option: WithEnvelope. ConsumerConfig fields: Topic and Group
-//     (required), Concurrency (readers in the group, default 1), Name
+//     Options: WithBackoff, WithDeadLetter, WithEnvelope. ConsumerConfig
+//     fields: Topic and Group (required), Concurrency (readers in the group, default 1), Name
 //     (default Group), Metrics (the skit_broker_* registry; nil — off),
 //     TracerProvider (nil → the global provider).
 package kafka

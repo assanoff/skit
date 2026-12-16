@@ -1,6 +1,9 @@
 package kafka
 
-import "github.com/assanoff/skit/broker"
+import (
+	"github.com/assanoff/skit/broker"
+	"github.com/assanoff/skit/retry"
+)
 
 // PublisherOption customizes a Publisher.
 type PublisherOption interface {
@@ -16,6 +19,11 @@ type ConsumerOption interface {
 type publisherFunc func(p *Publisher)
 
 func (f publisherFunc) applyPublisher(p *Publisher) { f(p) }
+
+// consumerFunc is a ConsumerOption of one function.
+type consumerFunc func(c *Consumer)
+
+func (f consumerFunc) applyConsumer(c *Consumer) { f(c) }
 
 // EnvelopeOption sets the envelope of a Publisher or a Consumer: it is a
 // PublisherOption and a ConsumerOption at once.
@@ -36,6 +44,27 @@ func (o EnvelopeOption) applyPublisher(p *Publisher) {
 
 func (o EnvelopeOption) applyConsumer(c *Consumer) {
 	if o.e != nil {
-		c.env = o.e
+		c.run.Envelope = o.e
 	}
+}
+
+// WithBackoff sets the pause before the handler runs again on a message it
+// failed; a zero field keeps its default: Base 1s, Factor 2, Max 30s.
+// MaxAttempts 0, the default, retries without limit: the partition waits for
+// the message, and nothing is lost. A positive MaxAttempts gives the message up
+// at that many failed attempts, as an error marked by broker.Permanent does at
+// once.
+func WithBackoff(b retry.Backoff) ConsumerOption {
+	return consumerFunc(func(c *Consumer) {
+		c.run.Backoff = b
+	})
+}
+
+// WithDeadLetter sets what takes the messages the consumer gives up on, usually
+// broker.DeadLetterTo. Without it, or with nil, such a record is committed with
+// an error in the log: it is lost for the group.
+func WithDeadLetter(fn broker.DeadLetterFunc) ConsumerOption {
+	return consumerFunc(func(c *Consumer) {
+		c.run.DeadLetter = fn
+	})
 }

@@ -20,9 +20,43 @@
 //
 //   - Publisher delivers a Message; implementations provide at-least-once
 //     semantics, so a nil error means the broker durably accepted it.
-//   - Handler processes one received Message and returns an Action.
-//   - Action is the consumer's verdict: Ack (drop), Requeue (redeliver), or
-//     Discard (drop without requeue / dead-letter).
+//   - Handler processes one received Message; its error decides what happens
+//     to it (see Failed messages).
+//
+// # Failed messages
+//
+// A handler behaves the same over every adapter:
+//
+//		func (b *Billing) Handle(ctx context.Context, m broker.Message) error {
+//		    var v orderPaid
+//		    if err := json.Unmarshal(m.Data, &v); err != nil {
+//		        return broker.Permanent(err) // it never decodes: give it up
+//		    }
+//		    return b.charge(ctx, v) // an error: try again later
+//		}
+//
+//	  - nil: the message is handled.
+//	  - An error, or a panic: the consumer keeps the message and runs the handler
+//	    on it again after a pause that grows from 1 to 30 seconds (WithBackoff
+//	    of the adapter). It does so without limit, so an outage of a dependency
+//	    loses nothing; meanwhile the messages behind it wait. A positive
+//	    MaxAttempts gives the message up at that many failures.
+//	  - An error marked by Permanent: the consumer gives the message up at once,
+//	    as it does a delivery the envelope rejects.
+//
+// A message given up on goes to the DeadLetterFunc of the consumer
+// (WithDeadLetter of the adapter). DeadLetterTo is the usual one: it publishes
+// the message to another topic with its error in a header. Without the func
+// RabbitMQ sends the message to the dead-letter exchange of its queue, if it
+// has one, and Kafka drops it; the log has the error either way.
+//
+//	cons, err := kafka.NewConsumer(log, cfg, kafka.ConsumerConfig{
+//	    Topic: "orders", Group: "billing",
+//	}, billing.Handle, kafka.WithDeadLetter(broker.DeadLetterTo(pub, "orders.billing.dead")))
+//
+// The consumer logs every failure with its cause: at the level warn when the
+// message is retried, error when it is given up on. Watch the action requeue
+// in the metrics: while it grows and ack does not, the consumer is stuck.
 //
 // # Envelope
 //
@@ -48,7 +82,7 @@
 // The adapter sends the headers of the envelope over Message.Headers and gives
 // a consumer every header of the delivery as Message.Headers, so an envelope
 // never drops the trace context; the content type travels in the header
-// content-type. A delivery the envelope rejects is discarded with a warning.
+// content-type. A delivery the envelope rejects is given up on.
 //
 // # How a transport plugs in
 //
@@ -56,17 +90,16 @@
 // in a sub-package. broker/rabbitmq is the reference adapter: its Publisher
 // sends to the exchange Message.Topic under the routing key Message.Type (by
 // default; rabbitmq.WithRoutingKey) and publishes the CloudEvents body with
-// publisher confirms; its Consumer decodes
-// deliveries back into Messages and dispatches them, instrumented, to a
-// broker.Handler, recovering a panic of the handler as Requeue. Application
-// and domain code depend only on broker.Publisher / broker.Handler, never on
-// the adapter.
+// publisher confirms; its Consumer decodes deliveries back into Messages and
+// runs a broker.Handler on them. Application and domain code depend only on
+// broker.Publisher / broker.Handler, never on the adapter.
 //
 // # Metrics
 //
-// The consumers of the adapters record skit_broker_consumed_total by consumer
-// and action (ack, requeue, discard, panic) and
-// skit_broker_handle_duration_seconds by consumer on the registry of their
+// The consumers of the adapters record every attempt at a message in
+// skit_broker_consumed_total by consumer and action — ack: handled; requeue:
+// failed, to be retried; discard: given up on; panic — and in
+// skit_broker_handle_duration_seconds by consumer, on the registry of their
 // config, under the name of the consumer:
 //
 //	cons, err := rabbitmq.NewConsumer(log, conn, rabbitmq.ConsumerConfig{
@@ -86,14 +119,14 @@
 // outbox.Handler sends the context the event was created in — is sent under a
 // CLIENT child of it.
 //
-// The consumers of the adapters record the handling of every message as a
+// The consumers of the adapters record every attempt at a message as a
 // CONSUMER span "process <topic>". The creation context from the headers is
-// both the parent and the link of that span. The OpenTelemetry messaging conventions ask for
-// the link and allow the parent for a single message, as this package
-// documents here: a request, the event it created and the handling of that
-// event are one trace under one sampling decision. A handler that processes a
-// batch would link every message's context instead. Requeue, Discard and a
-// panic mark the span failed, with error.type set to the verdict. The
-// consumers fill Message.Headers from the delivery, so a handler sees the
-// headers the message was sent with.
+// both the parent and the link of that span. The OpenTelemetry messaging
+// conventions ask for the link and allow the parent for a single message, as
+// this package documents here: a request, the event it created and the handling
+// of that event are one trace under one sampling decision. A handler that
+// processes a batch would link every message's context instead. The error of
+// the handler marks the span failed, and the log record of the failure carries
+// the trace_id of the span. The consumers fill Message.Headers from the
+// delivery, so a handler sees the headers the message was sent with.
 package broker

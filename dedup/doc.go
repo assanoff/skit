@@ -20,7 +20,7 @@
 //     of fn does, so a repeat runs fn again.
 //   - done: Do decodes the stored success and returns it; fn does not run.
 //   - running: Do returns ErrInProgress at once, without waiting. The caller
-//     decides: an HTTP handler answers 409, a consumer requeues, a job fails
+//     decides: an HTTP handler answers 409, a consumer retries, a job fails
 //     and retries, a scheduled run skips.
 //   - store down: Do returns an error wrapping ErrUnavailable; fn does not
 //     run.
@@ -78,10 +78,10 @@
 //
 // A message of a broker: the key is the group of the subscription, the source
 // and the id of the message, so the replicas of a group share the records and
-// different groups do not. A verdict other than Ack is an error of fn: the key
-// is freed and the redelivery runs the handler again. ErrInProgress and
-// ErrUnavailable requeue the message. A stable message id comes from the queue
-// of events; a producer that publishes directly sets a deterministic one.
+// different groups do not. An error of the handler is an error of fn: the key is
+// freed and the next attempt runs the handler again. ErrInProgress and
+// ErrUnavailable are errors to retry too, so the consumer returns the error of
+// Do as it is. A stable message id comes from the queue of events; a producer that publishes directly sets a deterministic one.
 //
 // A schedule on every replica: the key is the name of the job and its slot,
 // name + "/" + time.Now().UTC().Truncate(time.Minute). A schedule of five
