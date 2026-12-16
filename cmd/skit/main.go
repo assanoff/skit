@@ -6,10 +6,9 @@ import (
 	"os"
 
 	flags "github.com/jessevdk/go-flags"
-)
 
-// version is overridable at build time with -ldflags "-X main.version=...".
-var version = "dev"
+	"github.com/assanoff/skit/buildinfo"
+)
 
 type newCommand struct {
 	Dir        string `long:"dir" description:"target directory (default: last element of the module path)"`
@@ -36,8 +35,8 @@ func (c *newCommand) Execute([]string) error {
 type versionCommand struct{}
 
 func (versionCommand) Execute([]string) error {
-	fmt.Println("skit", version)
-	return nil
+	_, err := fmt.Println("skit", buildinfo.Read())
+	return err
 }
 
 // printIntro is shown when skit is run with no command, so a first-time user

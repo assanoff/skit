@@ -2,8 +2,7 @@
 //
 // It is a CLI built on github.com/jessevdk/go-flags with three subcommands: new
 // (scaffold a service), add (scaffold a module into an existing service) and
-// version (print the CLI version, overridable at build time with
-// -ldflags "-X main.version=...").
+// version (print the build of the CLI, see package buildinfo).
 //
 // # skit new
 //
