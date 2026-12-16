@@ -105,6 +105,9 @@ func TestGatewayOneTrace(t *testing.T) {
 	mux.ServeHTTP(w, req)
 	is.Equal(w.Code, http.StatusOK)
 
+	// The client gets its answer before the server ends its span: Stop waits
+	// for the handlers.
+	is.NoErr(srv.Stop(t.Context()))
 	spans := rec.Ended()
 	is.Equal(len(spans), 3)
 	for _, s := range spans {

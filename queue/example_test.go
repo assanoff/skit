@@ -152,11 +152,16 @@ func ExampleDecode() {
 
 	ctx := context.Background()
 	fmt.Println(h(ctx, queue.Task{Kind: "email.welcome", Payload: []byte(`{"user_id":42}`)}))
-	fmt.Println(h(ctx, queue.Task{Kind: "email.welcome", Payload: []byte(`{"user_id":"42"}`)}))
+
+	// The text of a JSON error varies from run to run; its type and place do not.
+	err := h(ctx, queue.Task{Kind: "email.welcome", Payload: []byte(`{"user_id":"42"}`)})
+	if bad, ok := errors.AsType[*json.SemanticError](err); ok {
+		fmt.Println("bad payload at", bad.JSONPointer)
+	}
 	// Output:
 	// welcome 42
 	// <nil>
-	// queue: decode email.welcome: json: cannot unmarshal JSON string into Go int64 within "/user_id"
+	// bad payload at /user_id
 }
 
 // Check, at startup, finds the kinds the Registry sends to a queue with no
