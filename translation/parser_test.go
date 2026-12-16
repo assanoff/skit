@@ -186,14 +186,14 @@ func TestSetFieldValue_Pointer(t *testing.T) {
 
 // Test models for nested struct support.
 type label struct {
-	Title      string `jsonapi:"attr,title" json:"title" translate:"label_title"`
-	Background string `jsonapi:"attr,background" json:"background"`
+	Title      string `json:"title" translate:"label_title"`
+	Background string `json:"background"`
 }
 
 type NestedModel struct {
 	ID    string `translate:"primary"`
 	Title string `translate:"title"`
-	Label label  `jsonapi:"attr,label,omitempty" json:"label"`
+	Label label  `json:"label"`
 }
 
 func (n *NestedModel) GetTranslationKey() (modelName, keyID string) {
