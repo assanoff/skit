@@ -20,19 +20,17 @@ func TestChainOrder(t *testing.T) {
 	is := is.New(t)
 
 	mids := mid.Chain(mid.Config{})
-	is.Equal(len(mids), 4) // LocalizeErrors, MaskInternal, Errors, Panics
+	is.Equal(len(mids), 2) // Errors, Panics
 
 	withMetric := mid.Chain(mid.Config{Metrics: prometheus.NewRegistry()})
-	is.Equal(len(withMetric), 5) // + the outcome counter
+	is.Equal(len(withMetric), 3) // + the outcome counter
 }
 
-// TestChainMasksInternal verifies the assembled chain masks a 5xx error when
-// MaskInternal is configured (and LocalizeErrors is a safe no-op with no
-// translator).
-func TestChainMasksInternal(t *testing.T) {
+// The chain hides the message of a server fault without any configuration.
+func TestChainHidesServerFault(t *testing.T) {
 	is := is.New(t)
 
-	mids := mid.Chain(mid.Config{MaskInternal: true})
+	mids := mid.Chain(mid.Config{})
 	h := rest.ChainMiddleware(func(_ context.Context, _ *http.Request) rest.ResponseEncoder {
 		return errs.Newf(errs.Internal, "secret %q", "detail")
 	}, mids...)
@@ -40,5 +38,5 @@ func TestChainMasksInternal(t *testing.T) {
 	resp := h(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil))
 	e, ok := resp.(*errs.Error)
 	is.True(ok)
-	is.Equal(e.Message, "internal server error") // masked by the chain
+	is.Equal(e.Message, "internal server error") // hidden by the chain
 }

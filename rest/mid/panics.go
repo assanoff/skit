@@ -12,9 +12,8 @@ import (
 
 // Panics returns application middleware that recovers a panic from a downstream
 // typed handler (or inner middleware) and turns it into an *errs.Error of code
-// Internal, so it flows through the normal error pipeline — Errors logs/traces
-// it, MaskInternal hides it from clients in production, LocalizeErrors localizes
-// it, and Respond encodes it as a proper JSON error instead of a bare empty 500.
+// Internal, so it flows through Errors as any other and Respond encodes it as a
+// proper JSON error instead of a bare empty 500.
 //
 // It logs the panic value and stack itself (a nil log skips that) and returns a
 // detail-free Internal error, so the stack never reaches the client even when

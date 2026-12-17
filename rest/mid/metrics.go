@@ -34,10 +34,15 @@ func metrics(outcomes *prometheus.CounterVec) rest.MidFunc {
 }
 
 // outcome is the code of an *errs.Error response ("not_found", "internal"),
-// else "ok".
+// "unknown" for an error of another type, else "ok".
 func outcome(resp rest.ResponseEncoder) string {
-	if e, ok := resp.(*errs.Error); ok {
-		return e.CodeStr
+	switch v := resp.(type) {
+	case *errs.Error:
+		return v.CodeStr
+	case ownError:
+		if v.HTTPStatus() >= http.StatusBadRequest {
+			return errs.Unknown.String()
+		}
 	}
 	return "ok"
 }

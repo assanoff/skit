@@ -10,28 +10,21 @@
 //
 // # Middleware
 //
-//   - Chain(Config): the standard application chain in order (the outcome
-//     counter, LocalizeErrors, MaskInternal, Errors, Panics) for our
-//     *errs.Error types. Wrap it with your own request-context (outside) and
-//     translation (inside) middleware. With Config.Metrics set, the outermost
-//     counter records skit_rest_outcomes_total by code: the code of an
-//     *errs.Error response ("not_found", "internal"), else "ok" — the domain
-//     code rather than the HTTP status.
+//   - Chain(Config): the standard application chain in order: the outcome
+//     counter, Errors, Panics. Wrap it with your own request-context (outside)
+//     and translation (inside) middleware. With Config.Metrics set, the
+//     outermost counter records skit_rest_outcomes_total by code: the code of an
+//     *errs.Error response ("not_found", "internal"), "unknown" for an error of
+//     another type, else "ok" — the domain code rather than the HTTP status.
 //   - Panics(log): recover a panic from a typed handler into an Internal
-//     *errs.Error so it flows through the pipeline (logged, masked, localized,
+//     *errs.Error so it flows through the pipeline (hidden, translated,
 //     JSON-encoded) instead of a bare 500. Innermost of the chain.
-//   - Errors(log): observe 5xx errors — mark the active OpenTelemetry span
-//     failed with the domain code as error.type and log them server-side.
-//     Observability only (masking is MaskInternal, localization is
-//     LocalizeErrors).
-//   - LocalizeErrors(tr, lang): translate an *errs.Error response into the
-//     request language (resolved by the lang accessor) before it is encoded.
-//     Place it outermost of the app middleware so it wraps and localizes errors
-//     returned by deeper auth/validation middleware.
-//   - MaskInternal(log, mask): when mask is set, log a 5xx *errs.Error
-//     server-side and replace it with a detail-free generic error so internal
-//     failures (DB messages, etc.) don't leak to clients. Place it inside
-//     LocalizeErrors.
+//   - Errors(policy, log): answer with the errors as an errs.Policy says, the
+//     one of the gRPC server too: give an error its code, log a 5xx with its
+//     cause and mark the active OpenTelemetry span failed with the code as
+//     error.type, hide its message from the client and translate the result.
+//     Place it outside the auth and validation middleware, whose errors it
+//     handles as well.
 //   - CacheControl(maxAge, vary...): set Cache-Control/Vary on successful
 //     responses. Attach per handler or group, the developer's choice.
 //   - ETag(): add a strong ETag to successful responses and answer a matching

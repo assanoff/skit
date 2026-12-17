@@ -2,7 +2,6 @@ package grpcserver
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/assanoff/skit/errs"
 	"github.com/assanoff/skit/logger"
 )
 
@@ -26,7 +24,7 @@ func recoveryUnary(log *slog.Logger) grpc.UnaryServerInterceptor {
 					log.ErrorContext(ctx, "grpc handler panic recovered",
 						logger.PanicArgs(r, "method", info.FullMethod)...)
 				}
-				err = status.Errorf(codes.Internal, "internal error")
+				err = status.Error(codes.Internal, "internal server error")
 			}
 		}()
 		return handler(ctx, req)
@@ -75,30 +73,6 @@ func metricsUnary(m *rpcMetrics) grpc.UnaryServerInterceptor {
 	}
 }
 
-// errorMapUnary converts a returned error into a gRPC status. Because errs.Code
-// values are aligned with gRPC codes, the mapping is a direct cast. Errors that
-// are already a gRPC status pass through unchanged.
-func errorMapUnary() grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		resp, err := handler(ctx, req)
-		if err == nil {
-			return resp, nil
-		}
-		return resp, toStatus(err)
-	}
-}
-
-// toStatus maps any error to a gRPC status error.
-func toStatus(err error) error {
-	if _, ok := status.FromError(err); ok {
-		return err // already a status (or nil)
-	}
-	if e, ok := errors.AsType[*errs.Error](err); ok {
-		return status.Error(codes.Code(e.Code), errs.Sanitize(e.Message))
-	}
-	return status.Error(codes.Internal, "internal error")
-}
-
 // --- stream interceptors (symmetric to the unary chain above) ---
 
 // recoveryStream turns a panic in a streaming handler into an Internal status
@@ -111,7 +85,7 @@ func recoveryStream(log *slog.Logger) grpc.StreamServerInterceptor {
 					log.ErrorContext(ss.Context(), "grpc stream handler panic recovered",
 						logger.PanicArgs(r, "method", info.FullMethod)...)
 				}
-				err = status.Errorf(codes.Internal, "internal error")
+				err = status.Error(codes.Internal, "internal server error")
 			}
 		}()
 		return handler(srv, ss)
@@ -144,16 +118,5 @@ func metricsStream(m *rpcMetrics) grpc.StreamServerInterceptor {
 		m.inFlight.Dec()
 		m.record(ss.Context(), info.FullMethod, err, time.Since(start))
 		return err
-	}
-}
-
-// errorMapStream converts a returned error into a gRPC status, mirroring
-// errorMapUnary.
-func errorMapStream() grpc.StreamServerInterceptor {
-	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		if err := handler(srv, ss); err != nil {
-			return toStatus(err)
-		}
-		return nil
 	}
 }

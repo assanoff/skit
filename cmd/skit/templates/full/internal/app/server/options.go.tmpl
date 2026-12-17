@@ -7,6 +7,7 @@ import (
 
 	"github.com/assanoff/skit/buildinfo"
 	"github.com/assanoff/skit/debugsrv"
+	"github.com/assanoff/skit/errs"
 	"github.com/assanoff/skit/health"
 	"github.com/assanoff/skit/httpserver"
 	"github.com/assanoff/skit/middleware"
@@ -84,21 +85,30 @@ func WithConsumers() Option { return initConsumers }
 // is up to its set.
 //
 // The application middleware wraps every typed route (HandleApp), in order:
-// the outcome counter (skit_rest_outcomes_total by errs code) -> LocalizeErrors
-// -> MaskInternal (hides 5xx detail in production) -> Errors (records 5xx on
-// the span + logs) -> Panics (turns a panic into a clean Internal error).
-// Localization is off until you wire i18n (Translator/Lang).
+// the outcome counter (skit_rest_outcomes_total by errs code) -> Errors (the
+// errorPolicy: codes, the log of 5xx and what the client sees of them) -> Panics
+// (turns a panic into a clean Internal error).
 func (a *App) handler(ctx context.Context, routes ...Routes) *router.Router {
 	r := router.New(mid.Chain(mid.Config{
-		Logger:       a.d.Logger,
-		MaskInternal: a.d.Opts.Env == config.EnvProduction,
-		Metrics:      a.d.Metrics,
+		Errors:  a.errorPolicy(),
+		Logger:  a.d.Logger,
+		Metrics: a.d.Metrics,
 	})...)
 	r.Use(middleware.Panics(a.d.Logger))
 	for _, mount := range routes {
 		mount(ctx, a, r)
 	}
 	return r
+}
+
+// errorPolicy is how the service answers with its errors, the same over REST and
+// gRPC. The client sees the message of a 5xx only outside production; the log
+// always has it. Give your own errors their codes in Convert, and wire i18n in
+// Translate.
+func (a *App) errorPolicy() errs.Policy {
+	return errs.Policy{
+		ShowInternal: a.d.Opts.Env != config.EnvProduction,
+	}
 }
 
 // Debug is every technical route set: Health, Metrics, Pprof and Info.

@@ -17,7 +17,8 @@ import (
 )
 
 // The chain counts each request by its outcome: the errs code of an error,
-// "internal" for a panic, "ok" for a success.
+// "internal" for a panic, "unknown" for an error with a body of its own, "ok"
+// for a success.
 func TestChainCountsOutcomes(t *testing.T) {
 	is := is.New(t)
 	reg := prometheus.NewRegistry()
@@ -28,6 +29,9 @@ func TestChainCountsOutcomes(t *testing.T) {
 		},
 		func(context.Context, *http.Request) rest.ResponseEncoder {
 			panic("boom")
+		},
+		func(context.Context, *http.Request) rest.ResponseEncoder {
+			return bodyError{http.StatusPaymentRequired}
 		},
 		func(context.Context, *http.Request) rest.ResponseEncoder {
 			return rest.JSON("ok")
@@ -45,6 +49,7 @@ func TestChainCountsOutcomes(t *testing.T) {
 skit_rest_outcomes_total{code="internal"} 1
 skit_rest_outcomes_total{code="not_found"} 1
 skit_rest_outcomes_total{code="ok"} 1
+skit_rest_outcomes_total{code="unknown"} 1
 `
 	is.NoErr(testutil.GatherAndCompare(reg, strings.NewReader(want), "skit_rest_outcomes_total"))
 }

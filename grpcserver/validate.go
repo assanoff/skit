@@ -2,6 +2,7 @@ package grpcserver
 
 import (
 	"context"
+	"errors"
 
 	"buf.build/go/protovalidate"
 	"google.golang.org/grpc"
@@ -12,9 +13,10 @@ import (
 
 // WithProtoValidate installs a unary interceptor that validates every request
 // message against its buf.validate rules (protovalidate) before the handler
-// runs. A violation is returned as errs.InvalidArgument, which the built-in
-// error-map interceptor turns into a gRPC InvalidArgument status — so handlers
-// need not re-check the constraints declared in the .proto.
+// runs. A violation is returned as errs.InvalidArgument with the invalid fields,
+// which the built-in error-map interceptor turns into a gRPC InvalidArgument
+// status with a google.rpc.BadRequest detail — so handlers need not re-check the
+// constraints declared in the .proto.
 //
 // The validator is built once and is safe for concurrent use. If the CEL
 // environment fails to build (a misconfiguration), the interceptor fails every
@@ -33,9 +35,23 @@ func validateUnary(v protovalidate.Validator, buildErr error) grpc.UnaryServerIn
 		}
 		if msg, ok := req.(proto.Message); ok {
 			if err := v.Validate(msg); err != nil {
-				return nil, errs.Newf(errs.InvalidArgument, "%s", err)
+				return nil, violation(err)
 			}
 		}
 		return handler(ctx, req)
 	}
+}
+
+// violation is the error of a message err says is not valid, with its fields.
+func violation(err error) *errs.Error {
+	e := errs.New(errs.InvalidArgument, err)
+	if verr, ok := errors.AsType[*protovalidate.ValidationError](err); ok {
+		for _, v := range verr.Violations {
+			e.Fields = append(e.Fields, errs.FieldError{
+				Field: protovalidate.FieldPathString(v.Proto.GetField()),
+				Error: v.Proto.GetMessage(),
+			})
+		}
+	}
+	return e
 }

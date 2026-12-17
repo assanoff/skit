@@ -2,6 +2,7 @@ package mid_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,10 +24,10 @@ func show(h http.Handler, req *http.Request) {
 }
 
 // Chain is the standard application chain of a router. A panic becomes an
-// Internal error, and with MaskInternal a 5xx reaches the client without its
-// detail; a 4xx keeps it.
+// Internal error, and a 5xx reaches the client without its detail; a 4xx keeps
+// it.
 func ExampleChain() {
-	r := router.New(mid.Chain(mid.Config{MaskInternal: true})...)
+	r := router.New(mid.Chain(mid.Config{})...)
 	r.HandleApp("GET /panic", func(context.Context, *http.Request) rest.ResponseEncoder {
 		panic("nil map")
 	})
@@ -46,32 +47,42 @@ func ExampleChain() {
 	// 404 {"code":"not_found","detail":"widget 7 not found"}
 }
 
-// LocalizeErrors translates an *errs.Error into the language of the request;
-// i18n's middleware stores the language, LangFromContext reads it.
-func ExampleLocalizeErrors() {
+// The policy of the errors, one for mid.Config and grpcserver.Config: Convert
+// gives an error of the service its code and status, and Translate answers in
+// the language of the request, which the middleware of i18n finds.
+func ExampleChain_errors() {
 	tr, err := i18n.New(fstest.MapFS{
-		"locales/en.json": {Data: []byte(`{"widget_not_found": "widget {{.id}} not found"}`)},
-		"locales/ru.json": {Data: []byte(`{"widget_not_found": "виджет {{.id}} не найден"}`)},
+		"locales/en.json": {Data: []byte(`{"no_money": "not enough money"}`)},
+		"locales/ru.json": {Data: []byte(`{"no_money": "не хватает денег"}`)},
 	}, i18n.Config{DefaultLang: "en", Files: []string{"locales/en.json", "locales/ru.json"}})
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
+	errNoMoney := errors.New("balance is 3, price is 5") // of package billing
+	policy := errs.Policy{
+		Convert: func(_ context.Context, err error) *errs.Error {
+			if errors.Is(err, errNoMoney) {
+				return errs.New(errs.FailedPrecondition, err).
+					WithHTTPStatus(http.StatusPaymentRequired).
+					WithMessageID("no_money")
+			}
+			return nil // not ours: errs.From decides
+		},
+		Translate: tr.ErrorFunc(i18n.LangFromContext),
+	}
 
-	r := router.New(mid.LocalizeErrors(tr, i18n.LangFromContext))
+	r := router.New(mid.Chain(mid.Config{Errors: policy})...)
 	r.Use(tr.Middleware())
-	r.HandleApp("GET /widgets/{id}", func(_ context.Context, r *http.Request) rest.ResponseEncoder {
-		id := rest.Param(r, "id")
-		return errs.Newf(errs.NotFound, "widget %s not found", id).
-			WithMessageID("widget_not_found").
-			WithArgs(map[string]any{"id": id})
+	r.HandleApp("POST /orders", func(context.Context, *http.Request) rest.ResponseEncoder {
+		return errs.From(fmt.Errorf("pay: %w", errNoMoney))
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/widgets/7", nil)
+	req := httptest.NewRequest(http.MethodPost, "/orders", nil)
 	req.Header.Set("Accept-Language", "ru-RU")
 	show(r, req)
 	// Output:
-	// 404 {"code":"not_found","detail":"виджет 7 не найден"}
+	// 402 {"code":"failed_precondition","detail":"не хватает денег"}
 }
 
 // ETag tags a successful response by its body and answers a matching

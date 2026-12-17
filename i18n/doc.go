@@ -25,10 +25,12 @@
 //
 //	mux.Handle("/", tr.Middleware()(handler)) // sets request lang in context
 //
-//	// In a handler, localize an *errs.Error for the resolved language:
-//	lang := i18n.LangFromContext(r.Context())
-//	e := tr.TranslateError(lang, errs.From(err))
-//	body, contentType, _ := e.Encode()
+//	// The errors of every response, REST and gRPC, in the language of the request:
+//	policy := errs.Policy{Translate: tr.ErrorFunc(i18n.LangFromContext)}
+//	router.New(mid.Chain(mid.Config{Errors: policy})...)
+//
+//	// Or one error by hand:
+//	e := tr.TranslateError(i18n.LangFromContext(ctx), errs.From(err))
 //
 // TranslateError keys off e.MessageID (or e.CodeStr when unset) and feeds e.Args
 // as template data; it returns a copy and never mutates the input. For plain

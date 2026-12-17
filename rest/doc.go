@@ -72,9 +72,10 @@
 //	mids := append([]rest.MidFunc{formatErrors}, mid.Chain(cfg)...)
 //	r := router.New(mids...)
 //
-// The errors middleware is the outermost one: the middleware of rest/mid
-// (metrics, localization, masking, logging) recognizes an error by its type,
-// *errs.Error, and must see it first. The encoder of the errors calls
+// The errors middleware is the outermost one: mid.Chain (metrics, logging,
+// hiding, translation) works with an *errs.Error and must see it first. An
+// error that only needs a code or a status of its own needs no format: see
+// errs.Policy and WithHTTPStatus. The encoder of the errors calls
 // errs.Sanitize on the detail, as the Encode of *errs.Error does.
 //
 // These responses do not pass through a MidFunc and keep their own format: a

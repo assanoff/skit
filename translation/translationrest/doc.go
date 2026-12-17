@@ -23,7 +23,7 @@
 // once per request:
 //
 //	r := router.New(
-//	    mid.LocalizeErrors(i18nTr, i18n.LangFromContext),
+//	    mid.Errors(errs.Policy{Translate: i18nTr.ErrorFunc(i18n.LangFromContext)}, log),
 //	    translationrest.MiddlewareWithLang(log, tr, i18n.LangFromContext),
 //	)
 //	r.Use(i18nTr.Middleware()) // resolves the language once per request

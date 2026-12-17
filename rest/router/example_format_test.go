@@ -107,7 +107,7 @@ func Example_ownFormat() {
 
 	// formatErrors is outermost: the standard chain inside it recognizes an
 	// error by its type, *errs.Error.
-	mids := append([]rest.MidFunc{formatErrors}, mid.Chain(mid.Config{MaskInternal: true})...)
+	mids := append([]rest.MidFunc{formatErrors}, mid.Chain(mid.Config{})...)
 	r := router.New(mids...)
 	r.HandleApp("POST /widgets", create)
 	r.HandleApp("GET /widgets/{id}", get)

@@ -12,6 +12,29 @@
 // -> application interceptors -> handler, so metrics and logging observe the
 // already-mapped status code, and metrics count a panic as Internal.
 //
+// # Errors
+//
+// An error a handler returns reaches the client as a gRPC status, by the
+// errs.Policy of Config.Errors; give the REST chain the same one (mid.Config).
+// The zero Policy works:
+//   - an *errs.Error keeps its code and message, and its invalid fields go as a
+//     google.rpc.BadRequest detail;
+//   - an error of a done context is Canceled or DeadlineExceeded, any other is
+//     Internal, unless Policy.Convert gives it a code;
+//   - a status the handler returned, its own or of another service, keeps its
+//     code and details.
+//
+// A server fault (Internal, Unavailable, Unknown, DeadlineExceeded,
+// Unimplemented, DataLoss) is logged as "request failed" with the error the
+// handler returned, and the client gets the text "internal server error"
+// instead of the message, unless Policy.ShowInternal is set.
+// A panic is logged with its stack and answered with the same text and the code
+// Internal; the policy is not applied to it.
+//
+// Policy.Translate runs with the context of the RPC: the language is in its
+// incoming metadata, "accept-language" of a client and
+// "grpcgateway-accept-language" of the gateway.
+//
 // # Tracing
 //
 // The server span is opened before the interceptors, so every interceptor and
@@ -37,7 +60,8 @@
 // Every RPC is one info record, "grpc.request" ("grpc.stream" for a stream),
 // with the fields of the RPC semantic conventions and the values the metrics
 // record: rpc.method without its leading "/", rpc.response.status_code by its
-// canonical name and rpc.server.call.duration in seconds.
+// canonical name and rpc.server.call.duration in seconds. A server fault is one
+// more record, an error with its cause (see Errors).
 //
 // # Usage
 //
@@ -59,6 +83,7 @@
 //   - Addr: listen address, e.g. ":9090".
 //   - ShutdownTimeout: bounds graceful drain before a hard stop (default 10s).
 //   - EnableReflection: turns on server reflection (handy for grpcurl in dev).
+//   - Errors: the errs.Policy of the answers with errors (see Errors).
 //   - Metrics: the registry of the RPC metrics; nil disables them.
 //   - TracerProvider: records the server spans; nil → the global provider.
 //   - MaxRecvMsgSize / MaxSendMsgSize: override the 4 MiB defaults.
@@ -74,5 +99,5 @@
 //     the handler); an *errs.Error they return reaches the client as a status.
 //   - WithProtoValidate(): validates every request against the buf.validate
 //     rules of its .proto before the handler runs; a violation is
-//     InvalidArgument.
+//     InvalidArgument with the invalid fields.
 package grpcserver

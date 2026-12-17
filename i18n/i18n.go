@@ -143,6 +143,14 @@ func (t *Translator) TranslateError(lang string, e *errs.Error) *errs.Error {
 	return &out
 }
 
+// ErrorFunc returns the Translate of an errs.Policy: TranslateError into the
+// language lang finds in the context, such as LangFromContext.
+func (t *Translator) ErrorFunc(lang func(context.Context) string) func(context.Context, *errs.Error) *errs.Error {
+	return func(ctx context.Context, e *errs.Error) *errs.Error {
+		return t.TranslateError(lang(ctx), e)
+	}
+}
+
 // --- request language in context ---
 
 type ctxKey struct{}

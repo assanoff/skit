@@ -1,6 +1,8 @@
 package errs
 
 import (
+	"cmp"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -27,9 +29,11 @@ type Error struct {
 	// template data. Left empty, translation falls back to CodeStr.
 	MessageID string `json:"-"`
 
-	funcName string
-	fileName string
-	wrapped  error
+	httpStatus int  // of WithHTTPStatus; 0 — the status of Code
+	derived    bool // From made it of an error without a code
+	funcName   string
+	fileName   string
+	wrapped    error
 }
 
 // New creates an *Error with the given code, wrapping err. The message is taken
@@ -86,8 +90,11 @@ func (e *Error) Error() string {
 // Unwrap exposes the wrapped cause for errors.Is/errors.As.
 func (e *Error) Unwrap() error { return e.wrapped }
 
-// HTTPStatus returns the HTTP status code for this error.
-func (e *Error) HTTPStatus() int { return e.Code.HTTPStatus() }
+// HTTPStatus returns the HTTP status code for this error: the one of
+// WithHTTPStatus, else of its Code.
+func (e *Error) HTTPStatus() int {
+	return cmp.Or(e.httpStatus, e.Code.HTTPStatus())
+}
 
 // ErrorType returns the code string, such as "internal". otel.SetError writes
 // it as the span's error.type: semconv.ErrorType finds the method anywhere in
@@ -97,6 +104,15 @@ func (e *Error) ErrorType() string { return e.CodeStr }
 // WithTitle sets a human-friendly title and returns the error for chaining.
 func (e *Error) WithTitle(title string) *Error {
 	e.Title = title
+	return e
+}
+
+// WithHTTPStatus sets the HTTP status of the answer, a 4xx or 5xx, where the
+// one of the code does not fit, and returns the error for chaining:
+// FailedPrecondition is 400, and a service may want 402 or 422. gRPC answers
+// with the code and does not see it.
+func (e *Error) WithHTTPStatus(status int) *Error {
+	e.httpStatus = status
 	return e
 }
 
@@ -128,7 +144,8 @@ func (e *Error) Encode() ([]byte, string, error) {
 }
 
 // From normalizes any error into an *Error. If err already is (or wraps) an
-// *Error it is returned as-is; otherwise it becomes an Internal error.
+// *Error it is returned as-is. Otherwise an error of a done context becomes
+// Canceled or DeadlineExceeded, and any other Internal.
 func From(err error) *Error {
 	if err == nil {
 		return nil
@@ -136,7 +153,16 @@ func From(err error) *Error {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e
 	}
-	return New(Internal, err)
+	code := Internal
+	switch {
+	case errors.Is(err, context.Canceled):
+		code = Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		code = DeadlineExceeded
+	}
+	e := newError(code, err, errText(err))
+	e.derived = true
+	return e
 }
 
 // Is reports whether err is (or wraps) an *Error with the given code.

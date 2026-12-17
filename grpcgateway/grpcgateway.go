@@ -17,6 +17,10 @@ import (
 
 	"github.com/assanoff/skit/middleware"
 	skotel "github.com/assanoff/skit/otel"
+
+	// The types of the error details: the gateway renders them as JSON, and
+	// without the type an error becomes a 500.
+	_ "google.golang.org/genproto/googleapis/rpc/errdetails"
 )
 
 // HandlerRegistrar registers a generated gRPC-gateway handler onto mux, backed

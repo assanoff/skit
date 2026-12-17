@@ -8,8 +8,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	"github.com/assanoff/skit/errs"
 )
 
 // fakeStream is a minimal grpc.ServerStream for interceptor tests. Only Context
@@ -37,22 +35,6 @@ func TestRecoveryStreamConvertsPanic(t *testing.T) {
 	st, ok := status.FromError(err)
 	is.True(ok)
 	is.Equal(st.Code(), codes.Internal) // a panic becomes Internal, not a crash
-}
-
-func TestErrorMapStream(t *testing.T) {
-	is := is.New(t)
-
-	interceptor := errorMapStream()
-
-	failing := func(srv any, ss grpc.ServerStream) error {
-		return errs.Newf(errs.InvalidArgument, "bad input")
-	}
-	err := interceptor(nil, &fakeStream{}, &grpc.StreamServerInfo{}, failing)
-	st, _ := status.FromError(err)
-	is.Equal(st.Code(), codes.InvalidArgument)
-
-	okHandler := func(srv any, ss grpc.ServerStream) error { return nil }
-	is.NoErr(interceptor(nil, &fakeStream{}, &grpc.StreamServerInfo{}, okHandler))
 }
 
 // WithStreamInterceptors threads application stream interceptors into the built

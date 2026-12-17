@@ -14,6 +14,8 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
+
+	"github.com/assanoff/skit/errs"
 )
 
 // Config configures the gRPC server.
@@ -24,6 +26,10 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	// EnableReflection turns on server reflection (handy for grpcurl in dev).
 	EnableReflection bool
+	// Errors is how the server answers with errors: their codes, translation and
+	// what a client sees of a server fault. The zero value hides the messages of
+	// server faults. Give mid.Config of the REST chain the same value.
+	Errors errs.Policy
 	// Metrics is the registry of the RPC metrics (skit_grpc_server_*); nil
 	// disables them.
 	Metrics prometheus.Registerer
@@ -110,10 +116,11 @@ func New(log *slog.Logger, cfg Config, opts ...Option) *Server {
 		chain = append(chain, metricsUnary(m))
 		schain = append(schain, metricsStream(m))
 	}
-	chain = append(chain, recoveryUnary(log), loggingUnary(log), errorMapUnary())
+	mapper := errorMapper{policy: cfg.Errors, log: log}
+	chain = append(chain, recoveryUnary(log), loggingUnary(log), mapper.unary())
 	chain = append(chain, o.unaryExtra...)
 	// Same order for streams.
-	schain = append(schain, recoveryStream(log), loggingStream(log), errorMapStream())
+	schain = append(schain, recoveryStream(log), loggingStream(log), mapper.stream())
 	schain = append(schain, o.streamExtra...)
 
 	serverOpts := append([]grpc.ServerOption{

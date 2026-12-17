@@ -43,13 +43,40 @@
 //
 // # Normalizing and inspecting
 //
-// From normalizes any error into an *Error (an unrecognized error becomes
-// Internal), and Is reports whether an error carries a given Code:
+// From normalizes any error into an *Error (an error of a done context becomes
+// Canceled or DeadlineExceeded, any other without a code Internal), and Is
+// reports whether an error carries a given Code:
 //
 //	e := errs.From(err)                 // always an *errs.Error (or nil)
 //	if errs.Is(err, errs.NotFound) {    // code-aware check
 //	    ...
 //	}
+//
+// # Policy: one set of rules for REST and gRPC
+//
+// A Policy is how a service answers with its errors, whatever the transport;
+// mid.Config and grpcserver.Config take the same value. The zero Policy works:
+// a server fault (HTTP status 5xx, ServerFault) is logged with its cause, and
+// the client gets its code with the text "internal server error".
+//
+//	policy := errs.Policy{
+//	    // An error of the service gets its code and status in one place.
+//	    Convert: func(_ context.Context, err error) *errs.Error {
+//	        if errors.Is(err, billing.ErrNoMoney) {
+//	            return errs.New(errs.FailedPrecondition, err).
+//	                WithHTTPStatus(http.StatusPaymentRequired).
+//	                WithMessageID("billing.no_money")
+//	        }
+//	        return nil // not ours: From decides
+//	    },
+//	    Translate:    tr.ErrorFunc(i18n.LangFromContext), // nil — no translation
+//	    ShowInternal: env != "production",                // default: hidden
+//	}
+//	router.New(mid.Chain(mid.Config{Errors: policy, Logger: log})...)
+//	grpcserver.New(log, grpcserver.Config{Errors: policy})
+//
+// WithHTTPStatus is for a status the table of codes does not give, such as 402
+// or 422. gRPC, and so a gateway in front of it, answers with the code.
 //
 // # Encoding (HTTP)
 //
@@ -92,6 +119,7 @@
 // # i18n
 //
 // An *Error is localized by the i18n package using MessageID (or, when unset,
-// CodeStr) as the lookup key and Args as template data; see that package's
-// TranslateError.
+// CodeStr) as the lookup key and Args as template data; Translator.ErrorFunc of
+// that package is the Translate of a Policy. A hidden server fault has no
+// MessageID, so its key is the code, such as "internal".
 package errs

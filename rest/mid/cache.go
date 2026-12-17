@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/assanoff/skit/errs"
 	"github.com/assanoff/skit/rest"
 )
 
@@ -44,11 +43,11 @@ func CacheControl(maxAge int, varyHeaders ...string) rest.MidFunc {
 }
 
 // passThrough reports whether ETag and CacheControl leave resp untouched: nil
-// (204), rest.NoResponse (the handler wrote the response itself) and an error
-// (an *errs.Error).
+// (204), rest.NoResponse (the handler wrote the response itself) and an error,
+// an *errs.Error or one of another type.
 func passThrough(resp rest.ResponseEncoder) bool {
 	switch resp.(type) {
-	case nil, rest.NoResponse, *errs.Error:
+	case nil, rest.NoResponse, error:
 		return true
 	}
 	return false
