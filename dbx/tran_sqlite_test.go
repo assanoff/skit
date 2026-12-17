@@ -131,3 +131,27 @@ func TestTranOverTxJoins(t *testing.T) {
 	is.True(errors.Is(err, errBoom))
 	is.Equal(count(t, db), 0)
 }
+
+// A transaction of WithinTran scans as its pool: on an Unsafe pool a column
+// without a field in the struct is skipped, not an error.
+func TestWithinTranKeepsUnsafe(t *testing.T) {
+	is := is.New(t)
+	ctx := t.Context()
+	db := openKV(t)
+	db.DB = db.Unsafe()
+	is.NoErr(insert(ctx, db, 1))
+
+	type row struct {
+		K int `db:"k"`
+	}
+	const q = `SELECT k, 2 AS extra FROM kv`
+	got, err := dbx.QueryOne[row](ctx, db, q)
+	is.NoErr(err)
+	is.Equal(got, row{K: 1})
+	err = dbx.WithinTran(ctx, discard, db, func(tx *dbx.Tx) error {
+		got, err := dbx.QueryOne[row](ctx, tx, q)
+		is.Equal(got, row{K: 1})
+		return err
+	})
+	is.NoErr(err)
+}

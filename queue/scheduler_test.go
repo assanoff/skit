@@ -51,3 +51,28 @@ func TestScheduler(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(orders), 0)
 }
+
+// A task scheduled in a transaction that code outside dbx opened, joined by
+// dbx.DB.Join, commits and rolls back with it.
+func TestSchedulerInJoinedTran(t *testing.T) {
+	is := is.New(t)
+	ctx := t.Context()
+	q := newPG(t)
+	reg := NewRegistry()
+	is.NoErr(reg.Register[welcome]("email", "email.welcome"))
+
+	rolledBack, err := q.db.BeginTx(ctx, nil)
+	is.NoErr(err)
+	is.NoErr(Bind(q.db.Join(rolledBack), q, reg).Schedule(ctx, welcome{UserID: 1}))
+	is.NoErr(rolledBack.Rollback())
+
+	committed, err := q.db.BeginTx(ctx, nil)
+	is.NoErr(err)
+	is.NoErr(Bind(q.db.Join(committed), q, reg).Schedule(ctx, welcome{UserID: 2}))
+	is.NoErr(committed.Commit())
+
+	claimed, err := q.claim(ctx, "email", later(), time.Minute, 10)
+	is.NoErr(err)
+	is.Equal(len(claimed), 1) // the rolled-back task is gone
+	is.Equal(string(claimed[0].Payload), `{"user_id":2}`)
+}

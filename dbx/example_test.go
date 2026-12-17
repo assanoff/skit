@@ -178,6 +178,38 @@ func ExampleNewTran() {
 	// stock: ["gear 40"] <nil>
 }
 
+// Join brings a transaction that code outside dbx opened into dbx: the writes
+// of dbx commit with it, when its owner commits.
+func ExampleDB_Join() {
+	ctx := context.Background()
+	db, err := openShop(ctx)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() { _ = db.Close() }()
+
+	owned, err := db.BeginTx(ctx, nil) // opened by database/sql, not by dbx
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	tx := db.Join(owned)
+	if err := dbx.NamedExec(ctx, tx, insertWidget, widget{ID: 1, Name: "gear"}); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(countWidgets(ctx, tx))
+	if err := owned.Commit(); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(countWidgets(ctx, db))
+	// Output:
+	// 1
+	// 1
+}
+
 // NamedQueryListUsingIn expands an IN (:ids) clause on any database; on
 // Postgres ANY(:ids) binds the slice as one array instead.
 func ExampleNamedQueryListUsingIn() {

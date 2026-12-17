@@ -86,7 +86,7 @@ func (d *DB) tran(ctx context.Context, log *slog.Logger, fn func(tx *Tx) error) 
 		}
 	}()
 
-	if err := fn(&Tx{tx: tx, cls: d.cls}); err != nil {
+	if err := fn(&Tx{tx: tx, db: d}); err != nil {
 		return err
 	}
 

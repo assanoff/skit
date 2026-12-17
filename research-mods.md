@@ -158,6 +158,7 @@ rest/adapt/    адаптеры restv2.HandlerFunc ↔ rest.HandlerFunc
     - Сделан 35.1: обработчик `broker` возвращает `error`, повторы без лимита, dead-letter функцией.
     - Сделан 35.2: TLS для Kafka и RabbitMQ, логин Kafka (PLAIN, SCRAM), vhost RabbitMQ.
     - Сделан 35.3: `errs.Policy` — одни правила ошибок для REST и gRPC, текст 5xx скрыт по умолчанию.
+    - Сделан 35.4: `db.Join` — `dbx` входит в транзакцию пула, которую открыл не он.
 
 ### Этап B — заморозка API (перед 1.0.0)
 

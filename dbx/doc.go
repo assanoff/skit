@@ -66,6 +66,15 @@
 // Nothing goes through ctx: whether WithinTran opens or joins is decided by the
 // type of the value passed in.
 //
+// A transaction of the pool that code outside dbx opened joins through Join,
+// so a queue task or an audit record commits with its writes:
+//
+//	tx := db.Join(sqlTx) // sqlTx: a *sql.Tx of the same *sql.DB
+//	queue.Bind(tx, q, reg).Schedule(ctx, orderPlaced)
+//
+// That code commits or rolls back sqlTx, and re-runs it after a deadlock:
+// WithinTran over tx joins.
+//
 // # Errors
 //
 // A Classifier maps the errors of one engine onto the sentinels; the presets

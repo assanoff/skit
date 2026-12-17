@@ -51,23 +51,36 @@ func New(db *sql.DB, driverName string, c Classifier) *DB {
 
 func (d *DB) classify(err error) error { return classify(d.cls, err) }
 
-// Tx is a transaction opened by WithinTran. It has no Begin, Commit or
-// Rollback: what is built over it can only join it, and the WithinTran that
-// opened it ends it.
+// Join returns tx, a transaction of the pool opened by code outside dbx, as a
+// *Tx: the stores, queues and Cores built over it write in tx, with the bind
+// style, the struct mapping and the Classifier of d. tx must be of d's own
+// *sql.DB; nothing checks it.
+//
+// The code that opened tx ends it: a *Tx has no Commit or Rollback, and
+// WithinTran over it joins. So WithinTran does not re-run it after a deadlock
+// either: the owner does, the error is classified as ErrDBRetryable. Its rows
+// scan strictly even on an Unsafe pool: sqlx does not tell whether a pool is.
+func (d *DB) Join(tx *sql.Tx) *Tx {
+	return &Tx{tx: &sqlx.Tx{Tx: tx, Mapper: d.Mapper}, db: d}
+}
+
+// Tx is a transaction opened by WithinTran, or one of the pool joined by
+// DB.Join. It has no Begin, Commit or Rollback: what is built over it can only
+// join it, and the code that opened it ends it.
 type Tx struct {
-	tx  *sqlx.Tx
-	cls Classifier
+	tx *sqlx.Tx
+	db *DB // the pool: its bind style, struct mapping and Classifier
 }
 
 // DriverName returns the sqlx driver name.
-func (t *Tx) DriverName() string { return t.tx.DriverName() }
+func (t *Tx) DriverName() string { return t.db.DriverName() }
 
 // Rebind converts '?' placeholders to the bind style of the driver.
-func (t *Tx) Rebind(query string) string { return t.tx.Rebind(query) }
+func (t *Tx) Rebind(query string) string { return t.db.Rebind(query) }
 
 // BindNamed expands the :name parameters of query from arg.
 func (t *Tx) BindNamed(query string, arg any) (string, []any, error) {
-	return t.tx.BindNamed(query, arg) //nolint:wrapcheck // the helpers classify it
+	return t.db.BindNamed(query, arg) //nolint:wrapcheck // the helpers classify it
 }
 
 // QueryContext runs a query that returns rows.
@@ -90,7 +103,7 @@ func (t *Tx) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 	return t.tx.ExecContext(ctx, query, args...) //nolint:wrapcheck // the helpers classify it
 }
 
-func (t *Tx) classify(err error) error { return classify(t.cls, err) }
+func (t *Tx) classify(err error) error { return t.db.classify(err) }
 
 // classify maps no rows onto ErrDBNotFound and hands any other error to c.
 func classify(c Classifier, err error) error {
