@@ -270,6 +270,79 @@ func TestHandleStops(t *testing.T) {
 	}
 }
 
+// Timeout bounds one attempt: the handler sees its context end, and the attempt
+// counts as failed, so the message is given up at MaxAttempts as on any other
+// failure.
+func TestHandleTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		is := is.New(t)
+		var waited []time.Duration
+		cfg := config(func(ctx context.Context, _ broker.Message) error {
+			start := time.Now()
+			<-ctx.Done()
+			waited = append(waited, time.Since(start))
+			return ctx.Err()
+		})
+		cfg.Timeout = 5 * time.Second
+		cfg.Backoff.MaxAttempts = 2
+		is.Equal(consume.New(cfg).Handle(t.Context(), delivery(t, "order.paid")), consume.Discard)
+		is.Equal(waited, []time.Duration{5 * time.Second, 5 * time.Second})
+	})
+}
+
+// Timeout bounds the attempts of the handler alone: the pauses and their Hold
+// stay as they are, so a handler that fails at once is paused before it runs
+// again, with a Timeout above Hold and with a negative one alike.
+func TestHandleHoldIgnoresTimeout(t *testing.T) {
+	for _, timeout := range []time.Duration{time.Hour, -time.Hour} {
+		t.Run(timeout.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				is := is.New(t)
+				h, ran := failures(errDown, errDown, errDown, errDown, errDown)
+				cfg := config(h)
+				cfg.Hold = 10 * time.Second
+				cfg.Timeout = timeout
+				start := time.Now()
+
+				is.Equal(consume.New(cfg).Handle(t.Context(), delivery(t, "order.paid")), consume.Return)
+				is.Equal(time.Since(start), 7*time.Second) // 1 + 2 + 4, as without Timeout
+				is.Equal(len(*ran), 4)
+			})
+		})
+	}
+}
+
+// The dead letter of a message is retried within Hold whatever the Timeout of
+// the handler, which does not bound it.
+func TestHandleDeadLetterRetriesWithTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		is := is.New(t)
+		h, _ := failures(broker.Permanent(errors.New("bad")))
+		cfg := config(h)
+		cfg.Hold = 10 * time.Second
+		cfg.Timeout = time.Hour
+		store, calls := failures(errDown)
+		cfg.DeadLetter = func(ctx context.Context, m broker.Message, _ error) error {
+			return store(ctx, m)
+		}
+		is.Equal(consume.New(cfg).Handle(t.Context(), delivery(t, "order.paid")), consume.Done)
+		is.Equal(len(*calls), 2)
+	})
+}
+
+// Without Timeout the handler gets the context of the consumer, with no
+// deadline of its own.
+func TestHandleWithoutTimeout(t *testing.T) {
+	is := is.New(t)
+	deadline := true
+	cfg := config(func(ctx context.Context, _ broker.Message) error {
+		_, deadline = ctx.Deadline()
+		return nil
+	})
+	is.Equal(consume.New(cfg).Handle(t.Context(), delivery(t, "order.paid")), consume.Done)
+	is.True(!deadline)
+}
+
 // The last attempt of a consumer that stops does not give the message up: its
 // handler failed on the canceled context.
 func TestHandleStopIsNotAnAttempt(t *testing.T) {

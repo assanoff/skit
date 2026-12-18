@@ -60,6 +60,17 @@ func WithPartitionKey(fn func(m broker.Message) (string, error)) PublisherOption
 	})
 }
 
+// WithoutTopicCreation stops the publisher from asking the brokers to create a
+// topic that does not exist: Publish to such a topic fails with
+// kafka-go's UnknownTopicOrPartition, and a typo in a topic name creates no
+// topic. By default the publisher asks, and the brokers create the topic when
+// their auto.create.topics.enable is on.
+func WithoutTopicCreation() PublisherOption {
+	return publisherFunc(func(p *Publisher) {
+		p.w.AllowAutoTopicCreation = false
+	})
+}
+
 // noKey leaves a record without a key.
 func noKey(broker.Message) (string, error) { return "", nil }
 

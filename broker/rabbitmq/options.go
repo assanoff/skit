@@ -1,6 +1,8 @@
 package rabbitmq
 
 import (
+	"time"
+
 	"github.com/assanoff/skit/broker"
 	"github.com/assanoff/skit/retry"
 )
@@ -59,6 +61,21 @@ func (o EnvelopeOption) applyConsumer(c *Consumer) {
 func WithBackoff(b retry.Backoff) ConsumerOption {
 	return consumerFunc(func(c *Consumer) {
 		c.run.Backoff = b
+	})
+}
+
+// WithTimeout bounds every attempt of the handler at a message: its context
+// ends after d, and an attempt that ends so fails as any other and counts
+// towards the MaxAttempts of WithBackoff. The handler must watch its context;
+// one that does not runs on. 0, the default, sets no bound.
+//
+// A d above 15 minutes is taken as 15. RabbitMQ closes the channel of a
+// consumer that keeps a delivery for 30 minutes (consumer_timeout), and the
+// consumer starts no attempt after 15 minutes of retries: an attempt so ends
+// in time, and a hung handler does not cost the consumer its channel.
+func WithTimeout(d time.Duration) ConsumerOption {
+	return consumerFunc(func(c *Consumer) {
+		c.run.Timeout = min(d, maxHold)
 	})
 }
 

@@ -66,8 +66,12 @@ type Config struct {
 	// DeadLetter takes the messages given up on; nil discards them.
 	DeadLetter broker.DeadLetterFunc
 	// Hold bounds how long a message is retried before it goes back to the
-	// broker; 0 — no bound.
+	// broker: no attempt starts after it; 0 — no bound.
 	Hold time.Duration
+	// Timeout bounds one attempt: the context of the handler ends after it,
+	// and an attempt that ends so fails and counts towards MaxAttempts; 0 —
+	// no bound.
+	Timeout time.Duration
 	// Metrics is the registry for the consumer metrics; nil — metrics off.
 	Metrics prometheus.Registerer
 	// TracerProvider records the consumer span of every attempt; nil → the
@@ -148,7 +152,7 @@ func (r *Runner) attempt(ctx context.Context, d Delivery, m broker.Message, n in
 	defer span.End()
 
 	start := time.Now()
-	err := safetick.Call(func() error { return r.cfg.Handler(ctx, m) })
+	err := safetick.Call(func() error { return r.handle(ctx, m) })
 	act := r.action(ctx, err, n)
 	p, panicked := errors.AsType[*safetick.PanicError](err)
 	r.metrics.record(ctx, time.Since(start), act, panicked)
@@ -166,6 +170,18 @@ func (r *Runner) attempt(ctx context.Context, d Delivery, m broker.Message, n in
 		r.logGivenUp(ctx, d, m, err, "attempt", n)
 	}
 	return act, err
+}
+
+// handle runs the handler on m within Timeout. The bound is the handler's
+// alone: action reads the stop of the consumer from ctx, which it leaves as
+// is, so an attempt that runs out is a failure, not a stop.
+func (r *Runner) handle(ctx context.Context, m broker.Message) error {
+	if r.cfg.Timeout <= 0 {
+		return r.cfg.Handler(ctx, m)
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
+	defer cancel()
+	return r.cfg.Handler(ctx, m)
 }
 
 // action is the outcome of attempt n at a message. A consumer that stops

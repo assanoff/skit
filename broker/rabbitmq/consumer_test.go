@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"testing"
+	"time"
 
 	"github.com/matryer/is"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -9,6 +10,21 @@ import (
 
 	"github.com/assanoff/skit/broker/internal/consume"
 )
+
+// WithTimeout reaches the runner, which bounds every attempt of the handler
+// with it (see the tests of consume), at most maxHold: an attempt starts within
+// the hold, so it then ends before the consumer_timeout of RabbitMQ.
+func TestWithTimeout(t *testing.T) {
+	is := is.New(t)
+	for d, want := range map[time.Duration]time.Duration{
+		time.Minute:      time.Minute,
+		20 * time.Minute: maxHold,
+	} {
+		var c Consumer
+		WithTimeout(d).applyConsumer(&c)
+		is.Equal(c.run.Timeout, want)
+	}
+}
 
 func TestToAction(t *testing.T) {
 	is := is.New(t)

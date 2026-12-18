@@ -36,7 +36,10 @@
 // one message, and the records of its partition behind it wait, so their order
 // holds. The other partitions of the consumer wait too when one reader has them
 // all: raise Concurrency. WithBackoff sets the pauses and the limit of
-// attempts; by default there is none, and nothing is lost.
+// attempts; by default there is none, and nothing is lost. WithTimeout bounds
+// one attempt: a hung handler fails and is retried, with a log record and a
+// metric of each attempt; the partition moves on once the message is given up
+// at MaxAttempts.
 //
 // Kafka has no dead letters of its own. A message the consumer gives up on — a
 // broker.Permanent error, a message out of attempts, a record the envelope
@@ -95,10 +98,11 @@
 //   - Publisher: NewPublisher(cfg, PublisherConfig, opts...). PublisherConfig
 //     fields: Source (required; the CloudEvents source stamped on messages
 //     that carry none), TracerProvider (nil → the global provider). Options:
-//     WithPartitionKey, WithEnvelope.
+//     WithPartitionKey, WithoutTopicCreation, WithEnvelope.
 //   - Consumer: NewConsumer(log, cfg, ConsumerConfig, handler, opts...).
-//     Options: WithBackoff, WithDeadLetter, WithEnvelope. ConsumerConfig
-//     fields: Topic and Group (required), Concurrency (readers in the group, default 1), Name
-//     (default Group), Metrics (the skit_broker_* registry; nil — off),
-//     TracerProvider (nil → the global provider).
+//     Options: WithBackoff, WithTimeout, WithDeadLetter, WithEnvelope.
+//     ConsumerConfig fields: Topic and Group (required), Concurrency (readers
+//     in the group, default 1), Name (default Group), Metrics (the
+//     skit_broker_* registry; nil — off), TracerProvider (nil → the global
+//     provider).
 package kafka

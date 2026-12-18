@@ -95,6 +95,29 @@ func TestConsumerInstrumentsHandler(t *testing.T) {
 	is.Equal(system.AsString(), "kafka")
 }
 
+// WithTimeout reaches the runner, which bounds every attempt of the handler
+// with it (see the tests of consume).
+func TestWithTimeout(t *testing.T) {
+	is := is.New(t)
+	var c Consumer
+	WithTimeout(time.Minute).applyConsumer(&c)
+	is.Equal(c.run.Timeout, time.Minute)
+}
+
+// A publisher asks the brokers to create a missing topic, unless
+// WithoutTopicCreation says not to.
+func TestPublisherTopicCreation(t *testing.T) {
+	is := is.New(t)
+	cfg := Config{Brokers: []string{"b"}}
+	p, err := NewPublisher(cfg, PublisherConfig{Source: "test"})
+	is.NoErr(err)
+	is.True(p.w.AllowAutoTopicCreation)
+
+	p, err = NewPublisher(cfg, PublisherConfig{Source: "test"}, WithoutTopicCreation())
+	is.NoErr(err)
+	is.True(!p.w.AllowAutoTopicCreation)
+}
+
 func TestNewPublisherValidates(t *testing.T) {
 	if _, err := NewPublisher(Config{Brokers: []string{"b"}}, PublisherConfig{}); err == nil {
 		t.Error("expected error when source is empty")

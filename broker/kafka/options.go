@@ -1,6 +1,8 @@
 package kafka
 
 import (
+	"time"
+
 	"github.com/assanoff/skit/broker"
 	"github.com/assanoff/skit/retry"
 )
@@ -57,6 +59,16 @@ func (o EnvelopeOption) applyConsumer(c *Consumer) {
 func WithBackoff(b retry.Backoff) ConsumerOption {
 	return consumerFunc(func(c *Consumer) {
 		c.run.Backoff = b
+	})
+}
+
+// WithTimeout bounds every attempt of the handler at a message: its context
+// ends after d, and an attempt that ends so fails as any other and counts
+// towards the MaxAttempts of WithBackoff. The handler must watch its context;
+// one that does not runs on. 0, the default, sets no bound.
+func WithTimeout(d time.Duration) ConsumerOption {
+	return consumerFunc(func(c *Consumer) {
+		c.run.Timeout = d
 	})
 }
 

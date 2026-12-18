@@ -278,6 +278,51 @@ func keyOf(ctx context.Context, t *testing.T, brokers []string, topic, id string
 	}
 }
 
+// A publisher WithoutTopicCreation keeps failing on a topic that does not
+// exist, and the brokers never create it. The first write of a publisher with
+// the default fails as well, while the brokers create the topic, so the test
+// keeps publishing past that and then lists the topics with a request that
+// creates none.
+func TestPublishWithoutTopicCreation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test requires docker")
+	}
+
+	is := is.New(t)
+	ctx := t.Context()
+	cfg := kafka.Config{Brokers: []string{brokertest.Kafka(ctx, t)}}
+	pub, err := kafka.NewPublisher(cfg, kafka.PublisherConfig{Source: "test"},
+		kafka.WithoutTopicCreation())
+	is.NoErr(err)
+	t.Cleanup(func() { _ = pub.Close() })
+
+	m := broker.Message{ID: "1", Type: "widget.created", Topic: "widgets.typo", Data: []byte(`{}`)}
+	for range 10 {
+		is.True(errors.Is(pub.Publish(ctx, m), kgo.UnknownTopicOrPartition))
+		time.Sleep(200 * time.Millisecond)
+	}
+
+	// A topic of a publisher with the default, to see the listing works.
+	plain, err := kafka.NewPublisher(cfg, kafka.PublisherConfig{Source: "test"})
+	is.NoErr(err)
+	t.Cleanup(func() { _ = plain.Close() })
+	control := m
+	control.Topic = "widgets"
+	createTopic(t, plain, control)
+
+	conn, err := kgo.DialContext(ctx, "tcp", cfg.Brokers[0])
+	is.NoErr(err)
+	t.Cleanup(func() { _ = conn.Close() })
+	partitions, err := conn.ReadPartitions() // every topic; asks to create none
+	is.NoErr(err)
+	topics := map[string]bool{}
+	for _, p := range partitions {
+		topics[p.Topic] = true
+	}
+	is.True(topics["widgets"])
+	is.True(!topics["widgets.typo"])
+}
+
 // createTopic publishes m until it goes through: the first write to a new
 // topic creates it and fails until the topic exists.
 func createTopic(t *testing.T, pub *kafka.Publisher, m broker.Message) {

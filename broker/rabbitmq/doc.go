@@ -69,7 +69,8 @@
 // A failed message is retried in place (see broker), not requeued: a requeue
 // would bring it back at once, again and again. It takes one handler goroutine
 // meanwhile; raise Concurrency for the others to go on. WithBackoff sets the
-// pauses and the limit of attempts; by default there is none.
+// pauses and the limit of attempts; by default there is none. WithTimeout
+// bounds one attempt, at 15 minutes at most.
 //
 // RabbitMQ closes the channel of a consumer that keeps a delivery without an
 // ack for 30 minutes (consumer_timeout), so the consumer requeues a message it
@@ -142,10 +143,10 @@
 //     TracerProvider (nil → the global provider). Options: WithRoutingKey,
 //     WithEnvelope.
 //   - Consumer: NewConsumer(log, conn, ConsumerConfig, handler, opts...).
-//     Options: WithBackoff, WithDeadLetter, WithEnvelope. ConsumerConfig
-//     fields: Queue (required), Exchange (declared as a durable exchange of ExchangeKind), ExchangeKind (topic by
-//     default; direct, fanout, headers), RoutingKeys (default ["#"] when
-//     Exchange is set), Concurrency (default 1), Name (default Queue), Metrics
-//     (the skit_broker_* registry; nil — off), TracerProvider (nil → the
-//     global provider).
+//     Options: WithBackoff, WithTimeout, WithDeadLetter, WithEnvelope.
+//     ConsumerConfig fields: Queue (required), Exchange (declared as a durable
+//     exchange of ExchangeKind), ExchangeKind (topic by default; direct,
+//     fanout, headers), RoutingKeys (default ["#"] when Exchange is set),
+//     Concurrency (default 1), Name (default Queue), Metrics (the skit_broker_*
+//     registry; nil — off), TracerProvider (nil → the global provider).
 package rabbitmq

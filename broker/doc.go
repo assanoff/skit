@@ -40,7 +40,9 @@
 //	    on it again after a pause that grows from 1 to 30 seconds (WithBackoff
 //	    of the adapter). It does so without limit, so an outage of a dependency
 //	    loses nothing; meanwhile the messages behind it wait. A positive
-//	    MaxAttempts gives the message up at that many failures.
+//	    MaxAttempts gives the message up at that many failures. WithTimeout of
+//	    the adapter bounds one attempt: the context of the handler ends, and
+//	    the error it returns is a failure as any other.
 //	  - An error marked by Permanent: the consumer gives the message up at once,
 //	    as it does a delivery the envelope rejects.
 //
