@@ -57,7 +57,8 @@ func (o EnvelopeOption) applyConsumer(c *Consumer) {
 // broker.Permanent does at once.
 //
 // The consumer holds a message for 15 minutes at most, then requeues it and
-// its attempts start over: choose a MaxAttempts whose pauses fit in that time.
+// its attempts start over: choose a MaxAttempts whose pauses, and attempts
+// (up to WithTimeout each), fit in that time.
 func WithBackoff(b retry.Backoff) ConsumerOption {
 	return consumerFunc(func(c *Consumer) {
 		c.run.Backoff = b
@@ -75,6 +76,11 @@ func WithBackoff(b retry.Backoff) ConsumerOption {
 // 5 minutes before, in time for the dead letter and the ack. The messages
 // that wait in the prefetch meanwhile may still run out of time in a long
 // outage (see the package doc).
+//
+// The attempts of a hung handler take d each out of those 15 minutes: when
+// MaxAttempts of them and the pauses do not fit, the message is requeued
+// before its last attempt and never reaches the dead letter. With d of 10
+// minutes, a message gets two attempts per hold.
 func WithTimeout(d time.Duration) ConsumerOption {
 	return consumerFunc(func(c *Consumer) {
 		c.run.Timeout = min(d, maxTimeout)

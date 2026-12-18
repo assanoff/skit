@@ -65,6 +65,10 @@ func WithPartitionKey(fn func(m broker.Message) (string, error)) PublisherOption
 // kafka-go's UnknownTopicOrPartition, and a typo in a topic name creates no
 // topic. By default the publisher asks, and the brokers create the topic when
 // their auto.create.topics.enable is on.
+//
+// The publisher then looks topics up in the list of them it keeps and
+// refreshes every few seconds (6 at most): a topic created while it runs
+// fails the same way until the next refresh.
 func WithoutTopicCreation() PublisherOption {
 	return publisherFunc(func(p *Publisher) {
 		p.w.AllowAutoTopicCreation = false
