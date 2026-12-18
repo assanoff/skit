@@ -280,7 +280,13 @@ RabbitMQ возвращал сообщение в очередь сразу и �
 - `grpcserver.Config.ServerOptions []grpc.ServerOption` идут после опций из полей `Config` и побеждают;
   TLS — `grpc.Creds`. Перехватчики — через `WithUnaryInterceptors`, это сказано в документации.
 - `grpcserver.Config.Name`, по умолчанию `"grpc-server"`: два gRPC-сервера в одной группе различимы.
-- skit-x и шаблоны не меняются: TLS обычно снимает ingress или mesh. API только добавлен.
+- skit-x и шаблоны не меняются: TLS обычно снимает ingress или mesh.
+- Ломающее изменение (нашёл `code-review`, подтвердил `gorelease`): поле-функция делает
+  `httpserver.Config` несравнимым, `cfg == httpserver.Config{}` больше не компилируется. Решили оставить
+  функцию и пометить коммит `!` — `grpcserver.Config` и `mid.Config` и так несравнимы из-за `errs.Policy`.
+- Вторая находка `code-review`, исправлена отдельным коммитом: `net/http` при первом обычном `Serve` сам
+  заполняет `TLSConfig`, и второй `Serve` того же сервера уходил в TLS без сертификата и падал. Теперь TLS
+  решается один раз в `New`. Тест `TestPlainServesTwoListeners`.
 
 Сделано по skill `feature`, в `master`, без e2e. Тесты сначала падали на старом коде, потом прошли:
 `TestServerFuncRunsLast`, `TestServesTLS` (HTTPS и HTTP/2 через `Start` и `Serve`), `TestServerOptionsWin`,

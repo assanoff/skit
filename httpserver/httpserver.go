@@ -65,6 +65,9 @@ type Server struct {
 	log             *slog.Logger
 	name            string
 	shutdownTimeout time.Duration
+	// tls is whether the server serves HTTPS, decided in New: net/http fills
+	// in TLSConfig on a plain Serve, so it does not tell later.
+	tls bool
 }
 
 // New wraps h in an *http.Server configured by cfg. The server is not listening
@@ -87,6 +90,7 @@ func New(cfg Config, h http.Handler) *Server {
 		log:             cmp.Or(cfg.Logger, slog.Default()),
 		name:            cmp.Or(cfg.Name, defaultName),
 		shutdownTimeout: cmp.Or(cfg.ShutdownTimeout, defaultShutdownTimeout),
+		tls:             srv.TLSConfig != nil,
 	}
 }
 
@@ -110,23 +114,23 @@ func (s *Server) Addr() string { return s.server.Addr }
 func (s *Server) Handler() http.Handler { return s.server.Handler }
 
 // Start binds a listener on the configured address and serves until Stop,
-// over TLS when the server has a TLSConfig (see Config.Server).
+// over TLS when Config.Server gave the server a TLSConfig.
 // ErrServerClosed is treated as a clean shutdown.
 func (s *Server) Start(ctx context.Context) error {
 	s.log.InfoContext(ctx, "http server listening",
-		"name", s.name, "addr", s.server.Addr, "tls", s.server.TLSConfig != nil)
-	if s.server.TLSConfig != nil {
+		"name", s.name, "addr", s.server.Addr, "tls", s.tls)
+	if s.tls {
 		return s.served("listen and serve", s.server.ListenAndServeTLS("", ""))
 	}
 	return s.served("listen and serve", s.server.ListenAndServe())
 }
 
-// Serve serves on the provided listener until Stop, over TLS when the server
-// has a TLSConfig. It is useful for tests (an ephemeral localhost:0 listener)
+// Serve serves on the provided listener until Stop, over TLS when Config.Server
+// gave the server a TLSConfig. It is useful for tests (an ephemeral localhost:0 listener)
 // and for callers that manage their own listener. ErrServerClosed is treated as
 // a clean shutdown.
 func (s *Server) Serve(lis net.Listener) error {
-	if s.server.TLSConfig != nil {
+	if s.tls {
 		return s.served("serve", s.server.ServeTLS(lis, "", ""))
 	}
 	return s.served("serve", s.server.Serve(lis))

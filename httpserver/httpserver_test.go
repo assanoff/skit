@@ -205,6 +205,53 @@ func TestServesTLS(t *testing.T) {
 	}
 }
 
+// A plain server serves more than one listener: net/http fills in its
+// TLSConfig on the first Serve, and that does not turn the next one into TLS.
+func TestPlainServesTwoListeners(t *testing.T) {
+	s := New(Config{Logger: quietLogger()}, http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTeapot)
+		},
+	))
+	client := &http.Client{Timeout: 2 * time.Second}
+	errs := make(chan error, 2)
+	for range 2 {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		go func() { errs <- s.Serve(lis) }()
+		resp, err := client.Get("http://" + lis.Addr().String() + "/")
+		if err != nil {
+			t.Fatalf("get: %v (serve: %v)", err, receive(errs))
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusTeapot {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusTeapot)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.Stop(ctx); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	}
+}
+
+// receive returns what errs holds now, or nil.
+func receive(errs chan error) error {
+	select {
+	case err := <-errs:
+		return err
+	default:
+		return nil
+	}
+}
+
 // getTLS asks the server on addr over HTTPS, waiting for it to listen, and
 // fails unless the answer is 200 over HTTP/2.
 func getTLS(t *testing.T, client *http.Client, addr string) {
