@@ -15,6 +15,7 @@ type newCommand struct {
 	Template   string `long:"template" description:"gonew template module; delegates to gonew when set"`
 	Full       bool   `long:"full" description:"scaffold the full HTTP service bootstrap (config/deps/server/cmd/migrations + docker-compose), not just the minimal starter"`
 	Replace    string `long:"replace" description:"local skit path for a go.mod replace directive, e.g. ../skit (for co-developing the SDK alongside the service)"`
+	Broker     string `long:"broker" choice:"rmq" choice:"kafka" description:"message broker of the full service (default rmq)"`
 	SDKVersion string `long:"sdk-version" default:"latest" description:"skit version for go.mod (\"latest\" omits the require — run go mod tidy)"`
 	Args       struct {
 		Module string `positional-arg-name:"module-path" description:"new module path, e.g. github.com/you/svc"`
@@ -29,6 +30,7 @@ func (c *newCommand) Execute([]string) error {
 		Template:   c.Template,
 		Full:       c.Full,
 		Replace:    c.Replace,
+		Broker:     c.Broker,
 	})
 }
 
@@ -46,14 +48,14 @@ func printIntro(w io.Writer) {
 
 Get started — scaffold a full HTTP service (config, deps, server, migrations, docker-compose):
 
-  skit new github.com/you/svc --full
+  skit new github.com/you/svc --full    # --broker kafka for Kafka, not RabbitMQ
   cd svc && go mod tidy
 
 Then add modules to the service:
 
   skit add rest <name>          # REST CRUD (core + store + transport + tests)
   skit add grpc <name>          # gRPC stack: .proto + handler + gateway (REST) + swagger + validation
-  skit add consumer <name>      # broker-agnostic message consumer
+  skit add consumer <name>      # message consumer on the broker of the service
   skit add worker <name>        # background worker (--claim for queue-backed)
   skit add migration <name>     # next numbered goose migration (NNNN_<name>.sql)
   skit add event <name> --core <entity>  # domain event + its route and handler in the queue of events

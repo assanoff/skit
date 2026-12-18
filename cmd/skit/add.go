@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"fmt"
+	"go/parser"
 	"go/token"
 	"io"
 	"os"
@@ -425,18 +426,27 @@ Scaffolded tests for %[1]q. Next:
 `, d.Pkg, d.Type)
 }
 
-// Brokers with an SDK adapter, as named by `add consumer --broker`.
+// Brokers with an SDK adapter, as named by `new --broker` and `add consumer
+// --broker`.
 const (
 	brokerRMQ   = "rmq"
 	brokerKafka = "kafka"
 )
+
+// checkBroker refuses a broker without an SDK adapter.
+func checkBroker(broker string) error {
+	if broker != brokerRMQ && broker != brokerKafka {
+		return fmt.Errorf("unknown broker %q: want %s or %s", broker, brokerRMQ, brokerKafka)
+	}
+	return nil
+}
 
 // addConsumerCommand scaffolds a broker-agnostic message consumer: a
 // broker.Handler for one event stream plus the shared ConsumerOpts config.
 type addConsumerCommand struct {
 	Dir     string `long:"dir" default:"." description:"service root containing go.mod (default: current directory)"`
 	Module  string `long:"module" description:"module path (default: read from go.mod)"`
-	Broker  string `long:"broker" choice:"rmq" choice:"kafka" default:"rmq" description:"transport for the generated wiring"`
+	Broker  string `long:"broker" choice:"rmq" choice:"kafka" description:"transport for the generated wiring (default: the broker of the service, else rmq)"`
 	NoTests bool   `long:"no-tests" description:"skip generating the handler test"`
 	Args    struct {
 		Name string `positional-arg-name:"name" description:"consumer name, e.g. order or order-refund"`
@@ -484,10 +494,8 @@ func addConsumer(out io.Writer, opts addRESTOpts) error {
 		UpperSnake: strings.ToUpper(strings.Join(words, "_")),
 	}
 
-	transport := opts.Broker
-	if transport == "" {
-		transport = brokerRMQ
-	}
+	project := projectBroker(dir)
+	transport := cmp.Or(opts.Broker, project, brokerRMQ)
 
 	consumerDir := filepath.Join(dir, "internal", "app", "consumers", pkg)
 	files := []struct{ dest, tmpl string }{
@@ -497,18 +505,12 @@ func addConsumer(out io.Writer, opts addRESTOpts) error {
 	}
 	// The handler is broker-agnostic; the transport wiring is a separate file so a
 	// broker swap replaces one file.
-	switch transport {
-	case brokerRMQ:
-		files = append(files, struct{ dest, tmpl string }{
-			filepath.Join(consumerDir, pkg+"_rmq.go"), "templates/consumer/rmq.go.tmpl",
-		})
-	case brokerKafka:
-		files = append(files, struct{ dest, tmpl string }{
-			filepath.Join(consumerDir, pkg+"_kafka.go"), "templates/consumer/kafka.go.tmpl",
-		})
-	default:
-		return fmt.Errorf("unknown broker %q: want %s or %s", transport, brokerRMQ, brokerKafka)
+	if err := checkBroker(transport); err != nil {
+		return err
 	}
+	files = append(files, struct{ dest, tmpl string }{
+		filepath.Join(consumerDir, pkg+"_"+transport+".go"), "templates/consumer/" + transport + ".go.tmpl",
+	})
 	if !opts.NoTests {
 		files = append(files, struct{ dest, tmpl string }{
 			filepath.Join(consumerDir, pkg+"_test.go"), "templates/consumer/consumer_test.go.tmpl",
@@ -521,68 +523,102 @@ func addConsumer(out io.Writer, opts addRESTOpts) error {
 		}
 	}
 
-	printConsumerNextSteps(out, data, transport)
+	printConsumerNextSteps(out, data, transport, project)
 	return nil
+}
+
+// projectBroker returns the broker of a service scaffolded by `skit new --full`
+// — the adapter its internal/app/deps/broker.go imports — or "" when there is
+// none.
+func projectBroker(dir string) string {
+	path := filepath.Join(dir, "internal", "app", "deps", "broker.go")
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	if err != nil {
+		return ""
+	}
+	for _, imp := range f.Imports {
+		switch imp.Path.Value {
+		case `"github.com/assanoff/skit/broker/rabbitmq"`:
+			return brokerRMQ
+		case `"github.com/assanoff/skit/broker/kafka"`:
+			return brokerKafka
+		}
+	}
+	return ""
 }
 
 // printConsumerNextSteps prints the config group and broker wiring a developer
 // adds by hand — app-specific and not safe to generate blindly. The transport
 // file (<pkg>_rmq.go or <pkg>_kafka.go) builds the consumer, so the wiring is a
 // single Runnable call.
-func printConsumerNextSteps(out io.Writer, d restData, transport string) {
-	if transport == brokerRMQ {
-		fmt.Fprintf(out, `
-Scaffolded the %[1]q consumer (RabbitMQ). The handler (%[1]s.go) is broker-agnostic;
-the transport lives in %[1]s_rmq.go. Next:
+func printConsumerNextSteps(out io.Writer, d restData, transport, project string) {
+	fmt.Fprintf(out, `
+Scaffolded the %[1]q consumer (%[2]s). The handler (%[1]s.go) is broker-agnostic;
+the transport lives in %[1]s_%[3]s.go. Next:
 
 1. go mod tidy   # pulls the test dep (matryer/is)
 
 2. Add a config group to ServerOpts (internal/app/config/opts.go):
 
-   %[2]sConsumer ConsumerOpts `+"`"+`group:"%[1]s-consumer" namespace:"consumer-%[1]s" env-namespace:"CONSUMER_%[3]s"`+"`"+`
+   %[4]sConsumer ConsumerOpts `+"`"+`group:"%[1]s-consumer" namespace:"consumer-%[1]s" env-namespace:"CONSUMER_%[5]s"`+"`"+`
 
-3. Wire it into initConsumers (internal/app/server/server.go), behind the
-   Broker.Enabled() switch (an empty BROKER_HOST turns RabbitMQ off) — the
-   generated Runnable builds the RabbitMQ consumer from config. The consumer
-   command and serve run it (server.WithConsumers):
+%[6]s
+
+4. go test ./internal/app/consumers/%[1]s/...
+`, d.Pkg, brokerTitle(transport), transport, d.Type, d.UpperSnake, consumerWiring(d, transport, project))
+}
+
+// consumerWiring is the step that wires the consumer into initConsumers: on
+// the BrokerConn of the service when the transport is its broker, on a
+// connection of its own otherwise.
+func consumerWiring(d restData, transport, project string) string {
+	if transport == project {
+		return fmt.Sprintf(`3. Wire it into initConsumers (internal/app/server/server.go), behind the
+   Broker.Enabled() switch (empty broker settings turn it off) — the generated
+   Runnable builds the %[1]s consumer from config. The consumer command and
+   serve run it (server.WithConsumers):
 
    if a.d.Opts.Broker.Enabled() {
-       cons, err := %[1]s.New(a.d.Logger).Runnable(a.d.BrokerConn(ctx), a.d.Opts.%[2]sConsumer, a.d.Metrics, a.d.TracerProvider)
+       cons, err := %[2]s.New(a.d.Logger).Runnable(a.d.BrokerConn(ctx), a.d.Opts.%[3]sConsumer, a.d.Metrics, a.d.TracerProvider)
        if err != nil {
            return err
        }
        a.consumers = append(a.consumers, cons)
    }
-   // import: %[1]s "%[4]s/internal/app/consumers/%[1]s"
-
-4. go test ./internal/app/consumers/%[1]s/...
-`, d.Pkg, d.Type, d.UpperSnake, d.Module)
-		return
+   // import: %[2]s "%[4]s/internal/app/consumers/%[2]s"`, brokerTitle(transport), d.Pkg, d.Type, d.Module)
 	}
+	conn := "rabbitmq.Dial(rabbitmq.Config{...})"
+	if transport == brokerKafka {
+		conn = "kafka.Config{Brokers: ...}"
+	}
+	return fmt.Sprintf(`3. Wire it into initConsumers (internal/app/server/server.go). The service
+   has no %[1]s connection (its BrokerConn, if any, is of another broker), so
+   supply one from your own config/env:
 
-	fmt.Fprintf(out, `
-Scaffolded the %[1]q consumer (Kafka). The handler (%[1]s.go) is broker-agnostic;
-the transport lives in %[1]s_kafka.go. Next:
-
-1. go mod tidy
-
-2. Add a config group to ServerOpts (internal/app/config/opts.go):
-
-   %[2]sConsumer ConsumerOpts `+"`"+`group:"%[1]s-consumer" namespace:"consumer-%[1]s" env-namespace:"CONSUMER_%[3]s"`+"`"+`
-
-3. Wire it into initConsumers (internal/app/server/server.go). The generated
-   Runnable builds the Kafka consumer from config — supply the brokers (from your
-   own config/env):
-
-   cons, err := %[1]s.New(a.d.Logger).Runnable(kafka.Config{Brokers: a.d.Opts.Kafka.Brokers}, a.d.Opts.%[2]sConsumer, a.d.Metrics, a.d.TracerProvider)
+   conn := %[2]s // from your config
+   cons, err := %[3]s.New(a.d.Logger).Runnable(conn, a.d.Opts.%[4]sConsumer, a.d.Metrics, a.d.TracerProvider)
    if err != nil {
        return err
    }
    a.consumers = append(a.consumers, cons)
-   // imports: %[1]s "%[4]s/internal/app/consumers/%[1]s", "github.com/assanoff/skit/broker/kafka"
+   // imports: %[3]s "%[5]s/internal/app/consumers/%[3]s", "github.com/assanoff/skit/broker/%[6]s"`,
+		brokerTitle(transport), conn, d.Pkg, d.Type, d.Module, adapterPkg(transport))
+}
 
-4. go test ./internal/app/consumers/%[1]s/...
-`, d.Pkg, d.Type, d.UpperSnake, d.Module)
+// adapterPkg names the SDK package of the adapter of a broker.
+func adapterPkg(broker string) string {
+	if broker == brokerKafka {
+		return "kafka"
+	}
+	return "rabbitmq"
+}
+
+// brokerTitle names a broker in prose.
+func brokerTitle(broker string) string {
+	if broker == brokerKafka {
+		return "Kafka"
+	}
+	return "RabbitMQ"
 }
 
 // addWorkerCommand scaffolds a background worker: a periodic tick loop by

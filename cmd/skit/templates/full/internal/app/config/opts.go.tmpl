@@ -13,8 +13,9 @@ import (
 const EnvProduction = "production"
 
 // ServerOpts is the full service configuration. Groups are namespaced so their
-// env vars read as HTTP_ADDR, DB_USER, BROKER_HOST, etc. Tracing is configured
-// by the OTEL_* variables of the OpenTelemetry specification (see deps).
+// env vars read as HTTP_ADDR, DB_USER, WORKER_INTERVAL, etc. Tracing is
+// configured by the OTEL_* variables of the OpenTelemetry specification (see
+// deps).
 type ServerOpts struct {
 	Service  string `long:"service-name" env:"SERVICE_NAME" default:"{{.Name}}" description:"service name"`
 	Env      string `long:"app-env"      env:"APP_ENV"      default:"development"        description:"runtime environment"`
@@ -88,19 +89,3 @@ type Worker struct {
 	Disabled bool          `long:"disabled" env:"DISABLED" description:"disable background workers"`
 	Interval time.Duration `long:"interval" env:"INTERVAL" default:"1s" description:"worker poll interval"`
 }
-
-// Broker holds the RabbitMQ settings of the events. The broker is on iff Host
-// is non-empty, so an empty BROKER_HOST turns it off without a separate flag.
-// When off no event worker or consumer runs, the broker providers stay nil and
-// the events are dropped.
-type Broker struct {
-	User     string `long:"user"     env:"USER"     default:"guest"             description:"rabbitmq user"     json:"-"`
-	Password string `long:"password" env:"PASSWORD" default:"guest"             description:"rabbitmq password" json:"-"`
-	Host     string `long:"host"     env:"HOST"                                 description:"rabbitmq host (empty disables the broker)"`
-	Port     string `long:"port"     env:"PORT"     default:"5672"              description:"rabbitmq port"`
-	Source   string `long:"source"   env:"SOURCE"   default:"{{.Name}}"         description:"CloudEvents source"`
-	Exchange string `long:"exchange" env:"EXCHANGE" default:"{{.Snake}}.events" description:"events exchange"`
-}
-
-// Enabled reports whether the broker is on: its Host is set.
-func (b Broker) Enabled() bool { return b.Host != "" }

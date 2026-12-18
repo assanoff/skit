@@ -9,6 +9,11 @@ import (
 	"github.com/assanoff/skit/queue"
 )
 
+// BrokerConnection is what the consumers of the broker ride on: the RabbitMQ
+// connection, shared with the publisher. Only this file names the broker; a
+// Kafka service has its own broker.go.
+type BrokerConnection = *rabbitmq.Conn
+
 // initBroker dials RabbitMQ and builds the publisher and the Mux of the queue
 // of events when the broker is enabled. The connection and publisher are
 // created eagerly (fail fast on bad config) and their cleanups registered with
@@ -21,6 +26,7 @@ var initBroker = func(c *Deps) (dim.CleanupFunc, error) {
 		return nil, nil
 	}
 
+	// A managed RabbitMQ takes its VHost and TLS here (see rabbitmq.Config).
 	conn, err := rabbitmq.Dial(rabbitmq.Config{
 		User:     bcfg.User,
 		Password: bcfg.Password,
@@ -42,7 +48,7 @@ var initBroker = func(c *Deps) (dim.CleanupFunc, error) {
 		return nil, err
 	}
 
-	c.BrokerConn = dim.OnceWithName("BrokerConn", func(context.Context) (*rabbitmq.Conn, error) {
+	c.BrokerConn = dim.OnceWithName("BrokerConn", func(context.Context) (BrokerConnection, error) {
 		return conn, nil
 	})
 	c.Publisher = dim.OnceWithName("Publisher", func(context.Context) (broker.Publisher, error) {

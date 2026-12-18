@@ -134,14 +134,10 @@ func addEventWorkers(ctx context.Context, a *App) error {
 // initWorkers.
 // Competing consumers, so more than one replica is safe.
 func initConsumers(ctx context.Context, a *App) error { //nolint:revive // ctx is for the consumers wired here
-	// Wire queue consumers here; a RabbitMQ one goes behind Broker.Enabled(), e.g.:
+	// Wire the consumers of `skit add consumer` here, behind Broker.Enabled(), e.g.:
 	//   if a.d.Opts.Broker.Enabled() {
-	//   	c, err := rabbitmq.NewConsumer(a.d.Logger, a.d.BrokerConn(ctx), rabbitmq.ConsumerConfig{
-	//   		Queue:          "orders.payments",
-	//   		Exchange:       "payments",
-	//   		Metrics:        a.d.Metrics,
-	//   		TracerProvider: a.d.TracerProvider,
-	//   	}, handler)
+	//   	c, err := payment.New(a.d.Logger).Runnable(a.d.BrokerConn(ctx),
+	//   		a.d.Opts.PaymentConsumer, a.d.Metrics, a.d.TracerProvider)
 	//   	if err != nil {
 	//   		return err
 	//   	}

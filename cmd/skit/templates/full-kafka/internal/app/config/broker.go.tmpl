@@ -1,0 +1,28 @@
+package config
+
+import "strings"
+
+// Broker holds the Kafka settings of the events. The broker is on iff Addrs
+// names a broker, so an empty BROKER_ADDRS turns it off without a separate
+// flag. When off no event worker or consumer runs, the broker providers stay
+// nil and the events are dropped.
+type Broker struct {
+	Addrs  []string `long:"addrs"  env:"ADDRS"  env-delim:","        description:"kafka brokers, host:port, comma-separated (empty disables the broker)"`
+	Source string   `long:"source" env:"SOURCE" default:"{{.Name}}" description:"CloudEvents source"`
+}
+
+// Brokers returns the addresses of Addrs, trimmed, without the empty ones: the
+// empty BROKER_ADDRS of .env.example reaches Addrs as one empty address, and
+// "a:9092, b:9092" with a space after the comma.
+func (b Broker) Brokers() []string {
+	addrs := make([]string, 0, len(b.Addrs))
+	for _, a := range b.Addrs {
+		if a = strings.TrimSpace(a); a != "" {
+			addrs = append(addrs, a)
+		}
+	}
+	return addrs
+}
+
+// Enabled reports whether the broker is on: Addrs names a broker.
+func (b Broker) Enabled() bool { return len(b.Brokers()) > 0 }

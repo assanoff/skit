@@ -57,6 +57,6 @@ func testOpts(db pg.Config) config.ServerOpts {
 			MaxOpenConns: 20,
 			// TLS left off (zero value): the testcontainers Postgres has no TLS.
 		},
-		Broker: config.Broker{}, // no Host: the broker is off
+		Broker: config.Broker{}, // zero value: the broker is off
 	}
 }

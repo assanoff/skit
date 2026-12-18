@@ -85,7 +85,7 @@ migrate-down: ## Roll back the last migration
 migrate-status: ## Show migration status
 	$(GO) run . migrate status
 
-compose-up: ## Start local infra (postgres + rabbitmq)
+compose-up: ## Start local infra (postgres + {{.BrokerPkg}})
 	docker compose up -d
 
 compose-down: ## Stop local infra

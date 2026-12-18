@@ -11,7 +11,6 @@ import (
 
 	"github.com/assanoff/skit/app"
 	"github.com/assanoff/skit/broker"
-	"github.com/assanoff/skit/broker/rabbitmq"
 	"github.com/assanoff/skit/dbx"
 	"github.com/assanoff/skit/dim"
 	"github.com/assanoff/skit/metrics"
@@ -40,7 +39,9 @@ type Deps struct {
 	// Registry routes the Go type of a scheduled value to its queue and kind.
 	Registry dim.Provider[*queue.Registry]
 
-	BrokerConn dim.Provider[*rabbitmq.Conn]
+	// BrokerConn is what the consumers ride on (BrokerConnection, broker.go).
+	// Nil while the broker is off, as is Publisher.
+	BrokerConn dim.Provider[BrokerConnection]
 	Publisher  dim.Provider[broker.Publisher]
 	// Events is the Mux of the queue of events: the handler of each event
 	// publishes it. Nil while the broker is off.

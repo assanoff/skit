@@ -20,6 +20,13 @@
 //
 //	--dir          target directory (default: last element of the module path)
 //	--template     gonew template module; delegates to gonew when set
+//	--full         the full HTTP service: config, deps, server, migrations,
+//	               docker-compose
+//	--broker       message broker of the full service: rmq (default) or
+//	               kafka; only its files deps/broker.go and config/broker.go,
+//	               docker-compose and .env.example name it, and `skit add
+//	               consumer` takes it unless its --broker names another
+//	--replace      local skit path for a go.mod replace directive (with --full)
 //	--sdk-version  skit version for go.mod (default "latest"; "latest"
 //	               omits the require — run go mod tidy)
 //

@@ -1,0 +1,65 @@
+package deps
+
+import (
+	"context"
+
+	"github.com/assanoff/skit/broker"
+	"github.com/assanoff/skit/broker/kafka"
+	"github.com/assanoff/skit/dim"
+	"github.com/assanoff/skit/queue"
+)
+
+// BrokerConnection is what the consumers of the broker take: Kafka has no
+// connection to share, so it is the config each consumer dials the brokers
+// with. Only this file names the broker; a RabbitMQ service has its own
+// broker.go.
+type BrokerConnection = kafka.Config
+
+// initBroker builds the Kafka publisher and the Mux of the queue of events
+// when the broker is enabled; its cleanup is registered with the global
+// closer. The providers expose them to the server for the event workers and
+// the consumers. When the broker is disabled this is a no-op and the providers
+// stay nil.
+//
+// Kafka connects on first use: a bad address shows on the first publish, not
+// here. The publisher asks the brokers to create a topic it does not find (on
+// by default in Kafka); the first publish to a new topic fails and the queue of
+// events tries it again. The events of one aggregate keep their order only on
+// one partition: give the publisher kafka.WithPartitionKey with the id of the
+// aggregate.
+var initBroker = func(c *Deps) (dim.CleanupFunc, error) {
+	bcfg := c.Opts.Broker
+	if !bcfg.Enabled() {
+		return nil, nil
+	}
+
+	// A managed Kafka takes its TLS and SASL here, e.g.
+	// SASL: kafka.SCRAMSHA512(user, password) (see the kafka package).
+	cfg := kafka.Config{Brokers: bcfg.Brokers()}
+
+	// The publisher records a send span per message; the events go out under
+	// the trace of the request that created them.
+	pub, err := kafka.NewPublisher(cfg, kafka.PublisherConfig{
+		Source:         bcfg.Source,
+		TracerProvider: c.TracerProvider,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	c.BrokerConn = dim.OnceWithName("BrokerConn", func(context.Context) (BrokerConnection, error) {
+		return cfg, nil
+	})
+	c.Publisher = dim.OnceWithName("Publisher", func(context.Context) (broker.Publisher, error) {
+		return pub, nil
+	})
+	c.Events = dim.OnceWithName("Events", func(context.Context) (*queue.Mux, error) {
+		mux := queue.NewMux()
+		// Publish each event (`skit add event` prints the line), e.g.:
+		//   if err := widgetcreated.Handle(mux, pub); err != nil {
+		//       return nil, err
+		//   }
+		return mux, nil
+	})
+	return pub.Close, nil
+}

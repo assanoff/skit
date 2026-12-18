@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Generator check: scaffold a full service with every `skit add` module and
-# their variants against this checkout, then run the service's `make check`
-# (lint, project rules, govulncheck, tests). Needs buf and network access.
-# The service is removed on success and kept for inspection on failure.
+# their variants against this checkout, and the same service on Kafka with a
+# consumer, then run the `make check` of each (lint, project rules,
+# govulncheck, tests). Needs buf and network access. The services are removed
+# on success and kept for inspection on failure.
 #
 # Usage: gen-check.sh
 set -euo pipefail
@@ -20,6 +21,25 @@ add() {
 	echo ">> skit add $*"
 	"$skit" add "$@" > /dev/null
 }
+# wire compiles, in a test file of the service, the line `skit add consumer`
+# prints to wire the consumer $1: the BrokerConn of the service fits its
+# Runnable.
+wire() {
+	cat > "internal/app/server/wire_$1_test.go" <<GO
+package server
+
+import (
+	"context"
+
+	"github.com/acme/sample/internal/app/config"
+	"github.com/acme/sample/internal/app/consumers/$1"
+)
+
+var _ = func(ctx context.Context, a *App) {
+	_, _ = $1.New(a.d.Logger).Runnable(a.d.BrokerConn(ctx), config.ConsumerOpts{}, a.d.Metrics, a.d.TracerProvider)
+}
+GO
+}
 # Entity names double as collision checks: note once clashed with template
 # locals, page with the skit/page import, order with the order.go helper file,
 # item with the handler variables.
@@ -31,6 +51,7 @@ add rest order
 add grpc item
 add grpc-test item
 add consumer order
+wire order
 add consumer payment --broker kafka
 add worker cleanup
 add worker mailer --claim
@@ -46,6 +67,16 @@ add migration add-index
 make proto > /dev/null
 go mod tidy
 go generate ./...
+make check
+
+# The same service on Kafka: only its broker files differ, and a consumer added
+# without --broker takes Kafka and wires on the BrokerConn of the service.
+svc="$tmp/sample-kafka"
+"$skit" new github.com/acme/sample --dir "$svc" --full --broker kafka --replace "$sdk" > /dev/null
+cd "$svc"
+add consumer payment
+wire payment
+go mod tidy
 make check
 
 cd "$sdk"

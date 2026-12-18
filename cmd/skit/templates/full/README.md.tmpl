@@ -6,7 +6,7 @@ A skit-based HTTP service scaffolded by `skit new --full`.
 
 ```bash
 go mod tidy
-docker compose up -d          # postgres (+ rabbitmq)
+docker compose up -d          # postgres (+ {{.BrokerPkg}})
 go run . migrate up
 go run . serve                # :8080 GET /hello; localhost:6060 /healthz, /readyz, /metrics
 ```

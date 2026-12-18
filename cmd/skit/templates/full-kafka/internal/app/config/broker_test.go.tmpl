@@ -1,0 +1,36 @@
+package config
+
+import (
+	"testing"
+
+	"github.com/matryer/is"
+
+	skconfig "github.com/assanoff/skit/config"
+)
+
+// BROKER_ADDRS is a comma-separated list: its empty value in .env.example
+// keeps the broker off, and the spaces around a comma are not part of an
+// address.
+func TestBrokerAddrs(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want []string
+	}{
+		{env: "", want: []string{}},
+		{env: " , ", want: []string{}},
+		{env: "localhost:9092", want: []string{"localhost:9092"}},
+		{env: "a:9092, b:9092", want: []string{"a:9092", "b:9092"}},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			is := is.New(t)
+			t.Setenv("BROKER_ADDRS", tc.env)
+			var opts struct {
+				Broker Broker `group:"broker" namespace:"broker" env-namespace:"BROKER"`
+			}
+			_, err := skconfig.NewParser(&opts).ParseArgs(nil)
+			is.NoErr(err)
+			is.Equal(opts.Broker.Brokers(), tc.want)
+			is.Equal(opts.Broker.Enabled(), len(tc.want) > 0)
+		})
+	}
+}

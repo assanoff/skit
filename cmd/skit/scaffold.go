@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ type scaffoldOpts struct {
 	Template   string // gonew template module; when set, delegates to gonew
 	Full       bool   // render the full HTTP service bootstrap instead of the minimal starter
 	Replace    string // local skit path for a go.mod replace directive (co-developing the SDK)
+	Broker     string // message broker of the full service: rmq (the default) or kafka
 }
 
 type templateData struct {
@@ -35,6 +37,8 @@ type templateData struct {
 	SDKVersion string
 	SDKRequire bool
 	Replace    string // when set, go.mod gets a replace => Replace directive
+	Broker     string // message broker of the full service: rmq or kafka
+	BrokerPkg  string // the SDK package of its adapter: rabbitmq or kafka
 }
 
 // scaffold creates a new project. With Template set it delegates to gonew; with
@@ -59,6 +63,14 @@ func scaffold(out io.Writer, opts scaffoldOpts) error {
 	if opts.Replace != "" && !opts.Full {
 		return errors.New("--replace requires --full: the minimal starter has no replace directive (re-run with --full, or drop --replace)")
 	}
+	if opts.Broker != "" && !opts.Full {
+		return errors.New("--broker requires --full: the minimal starter has no broker")
+	}
+	if opts.Broker != "" {
+		if err := checkBroker(opts.Broker); err != nil {
+			return err
+		}
+	}
 
 	if opts.Template != "" {
 		return runGonew(out, opts.Template, opts.Module, dir)
@@ -78,6 +90,8 @@ func newData(opts scaffoldOpts, name string) templateData {
 		SDKVersion: opts.SDKVersion,
 		SDKRequire: opts.SDKVersion != "" && opts.SDKVersion != "latest",
 		Replace:    opts.Replace,
+		Broker:     cmp.Or(opts.Broker, brokerRMQ),
+		BrokerPkg:  adapterPkg(opts.Broker),
 	}
 }
 
@@ -119,22 +133,25 @@ func renderFullStarter(out io.Writer, opts scaffoldOpts, name, dir string) error
 
 	data := newData(opts, name)
 
-	const root = "templates/full"
+	// templates/full is the service whatever its broker; templates/full-<broker>
+	// adds the files that name the broker, the only ones that do.
 	type job struct{ dest, tmpl string }
 	var jobs []job
-	walkErr := fs.WalkDir(templatesFS, root, func(p string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if e.IsDir() || !strings.HasSuffix(p, ".tmpl") {
+	for _, root := range []string{"templates/full", "templates/full-" + data.Broker} {
+		walkErr := fs.WalkDir(templatesFS, root, func(p string, e fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if e.IsDir() || !strings.HasSuffix(p, ".tmpl") {
+				return nil
+			}
+			rel := strings.TrimPrefix(p, root+"/")
+			jobs = append(jobs, job{dest: filepath.Join(dir, fullOutputPath(rel)), tmpl: p})
 			return nil
+		})
+		if walkErr != nil {
+			return fmt.Errorf("walk templates: %w", walkErr)
 		}
-		rel := strings.TrimPrefix(p, root+"/")
-		jobs = append(jobs, job{dest: filepath.Join(dir, fullOutputPath(rel)), tmpl: p})
-		return nil
-	})
-	if walkErr != nil {
-		return fmt.Errorf("walk templates: %w", walkErr)
 	}
 
 	// Refuse before writing anything if a target already exists.
@@ -151,7 +168,7 @@ func renderFullStarter(out io.Writer, opts scaffoldOpts, name, dir string) error
 		fmt.Fprintf(out, "  created %s\n", j.dest)
 	}
 
-	printFullNextSteps(out, opts, dir)
+	printFullNextSteps(out, data, dir)
 	return nil
 }
 
@@ -171,20 +188,20 @@ func fullOutputPath(rel string) string {
 	return dest
 }
 
-func printFullNextSteps(out io.Writer, opts scaffoldOpts, dir string) {
+func printFullNextSteps(out io.Writer, data templateData, dir string) {
 	fmt.Fprintf(out, `
-Scaffolded the full HTTP service %q in %s/
+Scaffolded the full HTTP service %[1]q in %[2]s/
 
 Next:
-  cd %s
+  cd %[3]s
   go mod tidy
-  docker compose up -d            # postgres (+ rabbitmq)
+  docker compose up -d            # postgres (+ %[4]s)
   go run . migrate up
   go run . serve                  # GET /healthz, /readyz, /hello
 
 Add a domain module with:
   skit add rest <name>
-`, opts.Module, dir, dir)
+`, data.Module, dir, dir, data.BrokerPkg)
 }
 
 func renderFile(dest, tmplPath string, data any) error {
