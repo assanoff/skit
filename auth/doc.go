@@ -85,7 +85,9 @@
 //
 // PathValue is empty on a route without the wildcard, and so is the Subject
 // of a token without "sub": a rule that compares them checks that they are
-// set, or it lets such a token through on every route of a group.
+// set, or it lets such a token through on every route of a group. Such a rule
+// also belongs only on the routes whose {id} is a user: on DELETE
+// /orders/{id} it would let user 42 delete order 42.
 //
 // # JWTConfig
 //

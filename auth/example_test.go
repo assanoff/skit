@@ -74,7 +74,8 @@ func Example() {
 // GuardWith takes a rule of one's own: an admin, or the user themselves, may
 // change a user. The rule reads the id from the path of the request; on a
 // route without {id} it is empty, as is the subject of a token without sub,
-// so the rule compares them only when there is a subject.
+// so the rule compares them only when there is a subject. The group holds
+// only the routes of users, whose {id} is a user.
 func ExampleGuardWith() {
 	v, err := auth.NewJWTVerifier(auth.JWTConfig{HMACSecret: secret, Issuer: "shop"})
 	if err != nil {

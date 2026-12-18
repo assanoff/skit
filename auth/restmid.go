@@ -137,7 +137,8 @@ type GuardConfig struct {
 	// false is PermissionDenied. With Roles set too, a principal needs both.
 	// It sees the request, so a rule can read its path or method — but
 	// PathValue is empty on a route without the wildcard, as Subject is in a
-	// token without "sub": compare them only when they are set. A check that
+	// token without "sub": compare them only when they are set, and only on
+	// the routes whose wildcard names a user. A check that
 	// needs storage belongs in the core, since a failed lookup here could only
 	// answer 403.
 	Allow func(r *http.Request, p *Principal) bool
