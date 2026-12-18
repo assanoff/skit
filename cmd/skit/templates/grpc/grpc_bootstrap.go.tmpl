@@ -11,6 +11,7 @@ import (
 
 	"github.com/assanoff/skit/grpcgateway"
 	"github.com/assanoff/skit/grpcserver"
+	"github.com/assanoff/skit/grpcserver/grpcvalidate"
 	"github.com/assanoff/skit/rest/router"
 
 	"{{.Module}}/internal/app/deps"
@@ -45,7 +46,7 @@ func buildGRPCServer(ctx context.Context, a *App, addr string) *grpcserver.Serve
 		Metrics:          a.d.Metrics,
 		TracerProvider:   a.d.TracerProvider,
 	},
-		grpcserver.WithProtoValidate(),
+		grpcserver.WithUnaryInterceptors(grpcvalidate.Unary()),
 	)
 	installGRPC(ctx, gs, a.d)
 	return gs

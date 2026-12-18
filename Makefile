@@ -116,9 +116,10 @@ fix-check: ## go fix -diff: modernizations and //go:fix inline are applied
 	$(GO) fix -diff ./...
 
 .PHONY: lint-rules
-lint-rules: ## Project rules: no else, one-line functions fit in 80 columns, a doc.go in every package
+lint-rules: ## Project rules: no else, one-line functions fit in 80 columns, a doc.go in every package, no heavy modules in grpcserver and lock
 	@scripts/lint-rules.sh '^httplog/'
 	@scripts/lint-docs.sh
+	@scripts/lint-deps.sh
 
 .PHONY: gen-check
 gen-check: ## Scaffold a service with every `skit add` module and run its make check (needs buf)

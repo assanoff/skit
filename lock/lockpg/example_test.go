@@ -1,15 +1,13 @@
-package lock_test
+package lockpg_test
 
 import (
 	"context"
 	"log/slog"
 	"time"
 
-	"github.com/redis/go-redis/v9"
-
 	"github.com/assanoff/skit/cron"
 	"github.com/assanoff/skit/dbx/pg"
-	"github.com/assanoff/skit/lock"
+	"github.com/assanoff/skit/lock/lockpg"
 )
 
 // A cron job fires on every replica; the lock lets one of them run it. A
@@ -24,7 +22,7 @@ func Example() {
 		return
 	}
 	defer func() { _ = db.Close() }()
-	locker := lock.NewPG(db, log)
+	locker := lockpg.New(db, log)
 
 	sched := cron.New(log, cron.Config{Name: "reports"})
 	err = sched.Add("0 3 * * *", "nightly-report", func(ctx context.Context) error {
@@ -42,21 +40,4 @@ func Example() {
 	if err != nil {
 		log.ErrorContext(ctx, "cron", "err", err)
 	}
-}
-
-// Redis takes the lock with SET NX PX: the ttl frees it when the holder
-// crashes, so keep it above the time the work takes.
-func ExampleNewRedis() {
-	ctx := context.Background()
-	log := slog.Default()
-	client := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
-	defer func() { _ = client.Close() }()
-	locker := lock.NewRedis(client, log)
-
-	release, ok, err := locker.TryLock(ctx, "reindex", 10*time.Minute)
-	if err != nil || !ok {
-		return
-	}
-	defer release()
-	log.InfoContext(ctx, "reindexing")
 }

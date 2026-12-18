@@ -824,11 +824,11 @@ Scaffolded the %[1]q cron (schedule %[2]q). Next:
 2. Wire it into initWorkers (internal/app/server/server.go), building a
    Postgres advisory-lock Locker:
 
-   locker := lock.NewPG(a.d.DB(ctx), a.d.Logger)
+   locker := lockpg.New(a.d.DB(ctx), a.d.Logger)
    sched, err := %[1]s.New(a.d.Logger, locker).Scheduler(a.d.Metrics, a.d.TracerProvider)
    if err != nil { return err }
    a.workers = append(a.workers, sched)
-   // imports: %[1]s "%[2]s/internal/app/crons/%[1]s", "github.com/assanoff/skit/lock"
+   // imports: %[1]s "%[2]s/internal/app/crons/%[1]s", "github.com/assanoff/skit/lock/lockpg"
 
 3. go test ./internal/app/crons/%[1]s/...
 `, d.Pkg, d.Module)
@@ -839,11 +839,11 @@ Scaffolded the %[1]q cron (schedule %[2]q). Next:
    Then wire the job into initWorkers (internal/app/server/server.go),
    building a Redis Locker:
 
-   locker := lock.NewRedis(a.d.Redis(ctx), a.d.Logger)
+   locker := lockredis.New(a.d.Redis(ctx), a.d.Logger)
    sched, err := %[1]s.New(a.d.Logger, locker).Scheduler(a.d.Metrics, a.d.TracerProvider)
    if err != nil { return err }
    a.workers = append(a.workers, sched)
-   // imports: %[1]s "%[2]s/internal/app/crons/%[1]s", "github.com/assanoff/skit/lock"
+   // imports: %[1]s "%[2]s/internal/app/crons/%[1]s", "github.com/assanoff/skit/lock/lockredis"
 
 3. go test ./internal/app/crons/%[1]s/...
 `, d.Pkg, d.Module)

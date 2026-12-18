@@ -1,4 +1,4 @@
-package lock
+package lockredis
 
 import (
 	"context"
@@ -10,28 +10,28 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/assanoff/skit/lock"
 )
 
-// Redis is a Locker backed by Redis. It acquires with SET key token NX PX ttl
-// (atomic "set if absent with expiry") and releases with a Lua script that
-// deletes the key only if it still holds this holder's token. The token fence
-// stops one holder from freeing a lock that already expired and was retaken by
-// another — the classic Redlock single-instance release.
-type Redis struct {
+// Locker is the lock.Locker of Redis. It acquires with SET key token NX PX ttl
+// and releases with a Lua script that deletes the key only while it still holds
+// this holder's token — the classic Redlock single-instance release.
+type Locker struct {
 	client redis.Cmdable
 	log    *slog.Logger
 }
 
-// NewRedis builds a Redis Locker over client (a *redis.Client or *redis.ClusterClient).
-// log may be nil.
-func NewRedis(client redis.Cmdable, log *slog.Logger) *Redis {
+// New builds a Redis Locker over client (a *redis.Client or
+// *redis.ClusterClient). log may be nil.
+func New(client redis.Cmdable, log *slog.Logger) *Locker {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Redis{client: client, log: log}
+	return &Locker{client: client, log: log}
 }
 
-var _ Locker = (*Redis)(nil)
+var _ lock.Locker = (*Locker)(nil)
 
 // releaseScript deletes the key iff its value still equals the holder's token.
 // Returns 1 if it deleted, 0 if the token no longer matched (already expired or
@@ -46,9 +46,9 @@ end`)
 // TryLock runs SET key token NX PX ttl. ok==false means the key already exists
 // (another holder). ttl must be > 0; it bounds how long a crashed holder blocks
 // others.
-func (r *Redis) TryLock(ctx context.Context, key string, ttl time.Duration) (Release, bool, error) {
+func (l *Locker) TryLock(ctx context.Context, key string, ttl time.Duration) (lock.Release, bool, error) {
 	if ttl <= 0 {
-		return noopRelease, false, fmt.Errorf("lock: redis requires ttl > 0, got %s", ttl)
+		return noopRelease, false, fmt.Errorf("lockredis: ttl must be > 0, got %s", ttl)
 	}
 
 	token, err := newToken()
@@ -56,9 +56,9 @@ func (r *Redis) TryLock(ctx context.Context, key string, ttl time.Duration) (Rel
 		return noopRelease, false, err
 	}
 
-	ok, err := r.client.SetNX(ctx, key, token, ttl).Result()
+	ok, err := l.client.SetNX(ctx, key, token, ttl).Result()
 	if err != nil {
-		return noopRelease, false, fmt.Errorf("lock: redis SET NX: %w", err)
+		return noopRelease, false, fmt.Errorf("lockredis: SET NX: %w", err)
 	}
 	if !ok {
 		return noopRelease, false, nil // held elsewhere
@@ -67,8 +67,8 @@ func (r *Redis) TryLock(ctx context.Context, key string, ttl time.Duration) (Rel
 	release := func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := releaseScript.Run(rctx, r.client, []string{key}, token).Err(); err != nil && !errors.Is(err, redis.Nil) {
-			r.log.WarnContext(rctx, "lock: redis release failed", "key", key, "err", err)
+		if err := releaseScript.Run(rctx, l.client, []string{key}, token).Err(); err != nil && !errors.Is(err, redis.Nil) {
+			l.log.WarnContext(rctx, "lockredis: release failed", "key", key, "err", err)
 		}
 	}
 	return release, true, nil
@@ -78,7 +78,10 @@ func (r *Redis) TryLock(ctx context.Context, key string, ttl time.Duration) (Rel
 func newToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("lock: generate token: %w", err)
+		return "", fmt.Errorf("lockredis: generate token: %w", err)
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// noopRelease is returned whenever a lock was not acquired.
+func noopRelease() {}

@@ -1,4 +1,4 @@
-package grpcserver
+package grpcvalidate
 
 import (
 	"context"
@@ -11,21 +11,21 @@ import (
 	"github.com/assanoff/skit/errs"
 )
 
-// WithProtoValidate installs a unary interceptor that validates every request
-// message against its buf.validate rules (protovalidate) before the handler
-// runs. A violation is returned as errs.InvalidArgument with the invalid fields,
-// which the built-in error-map interceptor turns into a gRPC InvalidArgument
-// status with a google.rpc.BadRequest detail — so handlers need not re-check the
-// constraints declared in the .proto.
+// Unary returns the interceptor that validates the request of every unary call
+// against its buf.validate rules (protovalidate) before the handler runs; it
+// does not see the messages of streaming methods. Give it to
+// grpcserver.WithUnaryInterceptors. A violation is returned as
+// errs.InvalidArgument with the invalid fields, which the error mapping of
+// grpcserver turns into a gRPC InvalidArgument status with a
+// google.rpc.BadRequest detail — so handlers need not re-check the constraints
+// declared in the .proto.
 //
 // The validator is built once and is safe for concurrent use. If the CEL
 // environment fails to build (a misconfiguration), the interceptor fails every
 // request with Internal rather than silently skipping validation.
-func WithProtoValidate() Option {
+func Unary() grpc.UnaryServerInterceptor {
 	v, err := protovalidate.New()
-	return func(o *options) {
-		o.unaryExtra = append(o.unaryExtra, validateUnary(v, err))
-	}
+	return validateUnary(v, err)
 }
 
 func validateUnary(v protovalidate.Validator, buildErr error) grpc.UnaryServerInterceptor {

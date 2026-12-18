@@ -111,7 +111,7 @@
 //   - WithUnaryInterceptors(in...), WithStreamInterceptors(in...): append
 //     application interceptors, applied after the built-in ones (closest to
 //     the handler); an *errs.Error they return reaches the client as a status.
-//   - WithProtoValidate(): validates every request against the buf.validate
-//     rules of its .proto before the handler runs; a violation is
-//     InvalidArgument with the invalid fields.
+//
+// Validation of the requests of unary calls by the buf.validate rules of their
+// .proto is grpcvalidate.Unary, given to WithUnaryInterceptors.
 package grpcserver

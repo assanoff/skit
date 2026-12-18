@@ -5,12 +5,10 @@
 //
 // # Backends
 //
-//   - PG: Postgres advisory locks, pg_try_advisory_lock on a dedicated
-//     connection. No infrastructure beyond the database the service already
-//     has; the lock goes when the holding connection dies, so PG ignores ttl.
-//   - Redis: SET NX PX and a release that checks a random token. The ttl
-//     bounds how long a crashed holder blocks the others; the token keeps one
-//     holder from freeing the lock of another.
+// Each backend is a subpackage, so a service carries only the client of the
+// one it uses:
+//   - lockpg: Postgres advisory locks, with the database the service has;
+//   - lockredis: Redis keys with a ttl.
 //
 // # Usage
 //
@@ -18,7 +16,7 @@
 // elsewhere. A caller that misses the lock skips this round rather than
 // waits — the right behavior for periodic jobs:
 //
-//	locker := lock.NewPG(db, log) // or lock.NewRedis(client, log)
+//	locker := lockpg.New(db, log) // or lockredis.New(client, log)
 //
 //	release, ok, err := locker.TryLock(ctx, "report", time.Minute)
 //	if err != nil {
