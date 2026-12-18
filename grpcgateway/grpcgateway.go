@@ -44,7 +44,9 @@ type Config struct {
 	ClientConn *grpc.ClientConn
 	// DialOptions override the options used to dial Endpoint. The default is a
 	// single insecure transport credential — the gateway and the gRPC server are
-	// expected to be co-located behind the same trust boundary. New adds the
+	// expected to be co-located behind the same trust boundary. A gRPC server
+	// with TLS credentials (grpcserver.Config.ServerOptions) is dialed with
+	// grpc.WithTransportCredentials(credentials.NewTLS(cfg)) here. New adds the
 	// client span handler (ClientHandler) to them.
 	DialOptions []grpc.DialOption
 	// MuxOptions are forwarded to runtime.NewServeMux (custom marshaler, error

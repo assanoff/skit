@@ -2,9 +2,12 @@ package httpserver
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -143,4 +146,105 @@ func TestStopClosesStuckConnections(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stuck connection was not closed")
 	}
+}
+
+// The Server func sees the server with the fields of Config already set, and
+// what it sets stays.
+func TestServerFuncRunsLast(t *testing.T) {
+	var readHeader time.Duration
+	s := New(Config{Server: func(srv *http.Server) {
+		readHeader = srv.ReadHeaderTimeout
+		srv.MaxHeaderBytes = 1 << 10
+	}}, http.NewServeMux())
+	if readHeader != defaultReadHeader {
+		t.Fatalf("the func saw readHeaderTimeout %s, want the default %s", readHeader, defaultReadHeader)
+	}
+	if s.server.MaxHeaderBytes != 1<<10 {
+		t.Fatalf("maxHeaderBytes = %d, want what the func set", s.server.MaxHeaderBytes)
+	}
+}
+
+// A server given a TLSConfig serves HTTPS with HTTP/2, on Start and on Serve.
+func TestServesTLS(t *testing.T) {
+	cert, roots := testCert(t)
+	client := &http.Client{Transport: &http.Transport{
+		TLSClientConfig:   &tls.Config{RootCAs: roots},
+		ForceAttemptHTTP2: true,
+	}}
+	runs := map[string]func(*Server) error{
+		"Start": func(s *Server) error {
+			return s.Start(context.Background())
+		},
+		"Serve": func(s *Server) error {
+			lis, err := net.Listen("tcp", s.Addr())
+			if err != nil {
+				return err
+			}
+			return s.Serve(lis)
+		},
+	}
+	for name, run := range runs {
+		t.Run(name, func(t *testing.T) {
+			ok := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+			s := New(Config{Addr: freeAddr(t), Logger: quietLogger(), Server: func(srv *http.Server) {
+				srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
+			}}, ok)
+			done := make(chan error, 1)
+			go func() { done <- run(s) }()
+
+			getTLS(t, client, s.Addr())
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := s.Stop(ctx); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		})
+	}
+}
+
+// getTLS asks the server on addr over HTTPS, waiting for it to listen, and
+// fails unless the answer is 200 over HTTP/2.
+func getTLS(t *testing.T, client *http.Client, addr string) {
+	t.Helper()
+	var err error
+	for range 100 {
+		var resp *http.Response
+		resp, err = client.Get("https://" + addr + "/")
+		if err != nil {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 2 {
+			t.Fatalf("status %d over %s, want 200 over HTTP/2", resp.StatusCode, resp.Proto)
+		}
+		return
+	}
+	t.Fatalf("get https://%s: %v", addr, err)
+}
+
+// testCert returns a certificate for 127.0.0.1 and the pool that trusts it.
+func testCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	ts := httptest.NewUnstartedServer(nil)
+	ts.StartTLS()
+	defer ts.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(ts.Certificate())
+	return ts.TLS.Certificates[0], roots
+}
+
+// freeAddr returns a loopback address with a port free a moment ago.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := lis.Addr().String()
+	_ = lis.Close()
+	return addr
 }

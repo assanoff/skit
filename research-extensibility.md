@@ -271,6 +271,21 @@ RabbitMQ возвращал сообщение в очередь сразу и �
 
 **Решить.** Дать полный доступ к `*http.Server` или только поле `TLSConfig`?
 
+**Решение 2026-12-18.** Полный доступ — одной функцией; `grpcserver` — опции списком, как `MuxOptions`.
+- Проба до кода: обход через свой `Start` поверх `Serve` с TLS-слушателем даёт только HTTP/1.1, штатный
+  `ListenAndServeTLS` — HTTP/2. По исходникам gRPC: `grpc.UnaryInterceptor`, переданный опцией, встаёт
+  раньше всей цепочки — вне защиты от паники, метрик и перевода ошибок.
+- `httpserver.Config.Server func(*http.Server)` вызывается после полей `Config`, последнее слово за ней.
+  Задан `TLSConfig` — `Start` и `Serve` отдают HTTPS с HTTP/2.
+- `grpcserver.Config.ServerOptions []grpc.ServerOption` идут после опций из полей `Config` и побеждают;
+  TLS — `grpc.Creds`. Перехватчики — через `WithUnaryInterceptors`, это сказано в документации.
+- `grpcserver.Config.Name`, по умолчанию `"grpc-server"`: два gRPC-сервера в одной группе различимы.
+- skit-x и шаблоны не меняются: TLS обычно снимает ingress или mesh. API только добавлен.
+
+Сделано по skill `feature`, в `master`, без e2e. Тесты сначала падали на старом коде, потом прошли:
+`TestServerFuncRunsLast`, `TestServesTLS` (HTTPS и HTTP/2 через `Start` и `Serve`), `TestServerOptionsWin`,
+случай `tls` в `TestStartServesUntilStop` (gRPC по TLS через `Start`), имя — в `TestServerIdentity`.
+
 ### 35.7. Лишние зависимости между пакетами
 
 | связь | из-за чего | предложение | ломает API |

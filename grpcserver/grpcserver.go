@@ -1,6 +1,7 @@
 package grpcserver
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -18,10 +19,16 @@ import (
 	"github.com/assanoff/skit/errs"
 )
 
+// defaultName is the name of a server whose Config gives none.
+const defaultName = "grpc-server"
+
 // Config configures the gRPC server.
 type Config struct {
 	// Addr is the listen address, e.g. ":9090".
 	Addr string
+	// Name identifies the server to the supervisor and in logs (default
+	// "grpc-server"). Set it when one process runs more than one.
+	Name string
 	// ShutdownTimeout bounds graceful shutdown before a hard stop (default 10s).
 	ShutdownTimeout time.Duration
 	// EnableReflection turns on server reflection (handy for grpcurl in dev).
@@ -47,6 +54,17 @@ type Config struct {
 	NumStreamWorkers uint32
 	// Keepalive tunes connection liveness; zero values fall back to gRPC defaults.
 	Keepalive KeepaliveConfig
+
+	// ServerOptions are passed to grpc.NewServer after the options New builds
+	// from the fields above. An option that sets one value wins over its field:
+	// TLS (grpc.Creds), MaxRecvMsgSize, MaxConcurrentStreams, a codec. One that
+	// adds keeps the built-in ones: grpc.StatsHandler runs beside the span
+	// handler, grpc.ChainUnaryInterceptor lands after WithUnaryInterceptors,
+	// closest to the handler. Give interceptors to WithUnaryInterceptors and
+	// WithStreamInterceptors: one given here as grpc.UnaryInterceptor or
+	// grpc.StreamInterceptor runs first, outside the recovery, metrics and
+	// error mapping of the built-in chain.
+	ServerOptions []grpc.ServerOption
 }
 
 // KeepaliveConfig mirrors the gRPC keepalive server parameters and enforcement
@@ -98,6 +116,7 @@ func New(log *slog.Logger, cfg Config, opts ...Option) *Server {
 	if cfg.ShutdownTimeout == 0 {
 		cfg.ShutdownTimeout = 10 * time.Second
 	}
+	cfg.Name = cmp.Or(cfg.Name, defaultName)
 
 	methods := new(methodSet)
 
@@ -128,6 +147,7 @@ func New(log *slog.Logger, cfg Config, opts ...Option) *Server {
 		grpc.ChainUnaryInterceptor(chain...),
 		grpc.ChainStreamInterceptor(schain...),
 	}, buildTuningOptions(cfg)...)
+	serverOpts = append(serverOpts, cfg.ServerOptions...)
 
 	gs := grpc.NewServer(serverOpts...)
 
@@ -202,7 +222,7 @@ func (s *Server) Install(svcs ...Service) {
 }
 
 // Name identifies the server in the supervisor and logs.
-func (s *Server) Name() string { return "grpc-server" }
+func (s *Server) Name() string { return s.cfg.Name }
 
 // Addr returns the configured listen address.
 func (s *Server) Addr() string { return s.cfg.Addr }
@@ -214,7 +234,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("grpc server: listen %s: %w", s.cfg.Addr, err)
 	}
-	s.log.InfoContext(ctx, "grpc server listening", "addr", s.cfg.Addr)
+	s.log.InfoContext(ctx, "grpc server listening", "name", s.cfg.Name, "addr", s.cfg.Addr)
 	return s.Serve(lis)
 }
 
@@ -233,7 +253,7 @@ func (s *Server) Serve(lis net.Listener) error {
 // shutdown timeout elapses.
 func (s *Server) Stop(ctx context.Context) error {
 	s.health.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	s.log.InfoContext(ctx, "grpc server shutting down")
+	s.log.InfoContext(ctx, "grpc server shutting down", "name", s.cfg.Name)
 
 	done := make(chan struct{})
 	go func() {

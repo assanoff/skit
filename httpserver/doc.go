@@ -46,6 +46,21 @@
 //   - Logger: receives start/stop lines; defaults to slog.Default().
 //   - ErrorLog: receives net/http's own errors (TLS handshakes, superfluous
 //     WriteHeader); nil uses the standard logger.
+//   - Server: a func called with the *http.Server after the fields above, so
+//     what it sets wins: MaxHeaderBytes, Protocols, ConnContext and the like.
+//
+// # TLS
+//
+// A server whose TLSConfig is set, through Config.Server, serves HTTPS with
+// HTTP/2 on Start and on Serve; the TLSConfig gives Certificates or
+// GetCertificate:
+//
+//	srv := httpserver.New(httpserver.Config{
+//		Addr: ":8443",
+//		Server: func(s *http.Server) {
+//			s.TLSConfig = &tls.Config{GetCertificate: certs.GetCertificate}
+//		},
+//	}, router)
 //
 // Handler returns the served handler, so tests can drive a server through
 // httptest without binding a port.

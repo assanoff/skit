@@ -48,6 +48,11 @@ type Config struct {
 	// logger. To keep them in the service log, pass
 	// slog.NewLogLogger(logger.Handler(), slog.LevelError).
 	ErrorLog *log.Logger
+	// Server, when set, is called with the *http.Server New builds, after the
+	// fields above are applied, so what it sets wins: MaxHeaderBytes,
+	// Protocols, ConnContext and the like. A TLSConfig set here makes the
+	// server serve HTTPS (see the package doc, TLS).
+	Server func(*http.Server)
 }
 
 // Server serves an http.Handler on its own listener and implements
@@ -65,16 +70,20 @@ type Server struct {
 // New wraps h in an *http.Server configured by cfg. The server is not listening
 // until Start (or Serve) is called.
 func New(cfg Config, h http.Handler) *Server {
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           h,
+		ReadHeaderTimeout: timeout(cfg.ReadHeaderTimeout, defaultReadHeader),
+		IdleTimeout:       timeout(cfg.IdleTimeout, defaultIdleTimeout),
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		ErrorLog:          cfg.ErrorLog,
+	}
+	if cfg.Server != nil {
+		cfg.Server(srv)
+	}
 	return &Server{
-		server: &http.Server{
-			Addr:              cfg.Addr,
-			Handler:           h,
-			ReadHeaderTimeout: timeout(cfg.ReadHeaderTimeout, defaultReadHeader),
-			IdleTimeout:       timeout(cfg.IdleTimeout, defaultIdleTimeout),
-			ReadTimeout:       cfg.ReadTimeout,
-			WriteTimeout:      cfg.WriteTimeout,
-			ErrorLog:          cfg.ErrorLog,
-		},
+		server:          srv,
 		log:             cmp.Or(cfg.Logger, slog.Default()),
 		name:            cmp.Or(cfg.Name, defaultName),
 		shutdownTimeout: cmp.Or(cfg.ShutdownTimeout, defaultShutdownTimeout),
@@ -100,24 +109,36 @@ func (s *Server) Addr() string { return s.server.Addr }
 // httptest without a listener.
 func (s *Server) Handler() http.Handler { return s.server.Handler }
 
-// Start binds a listener on the configured address and serves until Stop.
+// Start binds a listener on the configured address and serves until Stop,
+// over TLS when the server has a TLSConfig (see Config.Server).
 // ErrServerClosed is treated as a clean shutdown.
 func (s *Server) Start(ctx context.Context) error {
-	s.log.InfoContext(ctx, "http server listening", "name", s.name, "addr", s.server.Addr)
-	if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("%s: listen and serve: %w", s.name, err)
+	s.log.InfoContext(ctx, "http server listening",
+		"name", s.name, "addr", s.server.Addr, "tls", s.server.TLSConfig != nil)
+	if s.server.TLSConfig != nil {
+		return s.served("listen and serve", s.server.ListenAndServeTLS("", ""))
 	}
-	return nil
+	return s.served("listen and serve", s.server.ListenAndServe())
 }
 
-// Serve serves on the provided listener until Stop. It is useful for tests (an
-// ephemeral localhost:0 listener) and for callers that manage their own
-// listener. ErrServerClosed is treated as a clean shutdown.
+// Serve serves on the provided listener until Stop, over TLS when the server
+// has a TLSConfig. It is useful for tests (an ephemeral localhost:0 listener)
+// and for callers that manage their own listener. ErrServerClosed is treated as
+// a clean shutdown.
 func (s *Server) Serve(lis net.Listener) error {
-	if err := s.server.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("%s: serve: %w", s.name, err)
+	if s.server.TLSConfig != nil {
+		return s.served("serve", s.server.ServeTLS(lis, "", ""))
 	}
-	return nil
+	return s.served("serve", s.server.Serve(lis))
+}
+
+// served wraps the error of a serving method of http.Server with op;
+// ErrServerClosed, a clean shutdown, is nil.
+func (s *Server) served(op string, err error) error {
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return fmt.Errorf("%s: %s: %w", s.name, op, err)
 }
 
 // Stop gracefully drains in-flight requests, bounding the wait by

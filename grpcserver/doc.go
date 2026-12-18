@@ -81,6 +81,7 @@
 // # Config
 //
 //   - Addr: listen address, e.g. ":9090".
+//   - Name: supervisor/log name (default "grpc-server").
 //   - ShutdownTimeout: bounds graceful drain before a hard stop (default 10s).
 //   - EnableReflection: turns on server reflection (handy for grpcurl in dev).
 //   - Errors: the errs.Policy of the answers with errors (see Errors).
@@ -91,6 +92,19 @@
 //     gRPC's default since v1.84).
 //   - Keepalive (KeepaliveConfig): server keepalive parameters and enforcement
 //     policy; zero values fall back to gRPC defaults.
+//   - ServerOptions: more grpc.ServerOption values, applied after the built-in
+//     ones (TLS, MaxConcurrentStreams, a codec); not for interceptors.
+//
+// # TLS
+//
+// TLS credentials go in ServerOptions; Start and Serve then take only TLS
+// connections. The gateway dials such a server with TLS credentials in
+// grpcgateway.Config.DialOptions:
+//
+//	srv := grpcserver.New(log, grpcserver.Config{
+//	    Addr:          ":9090",
+//	    ServerOptions: []grpc.ServerOption{grpc.Creds(credentials.NewTLS(tlsCfg))},
+//	})
 //
 // # Options
 //
