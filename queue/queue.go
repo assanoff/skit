@@ -30,7 +30,8 @@ type Params struct {
 	Kind string
 	// Key deduplicates the task within Queue: while a task with the same Key
 	// is in the queue — waiting, leased or dead — Schedule inserts nothing
-	// and reports false. "" schedules every call.
+	// and reports false. A dead task stays 7 days (WithDeadRetention). ""
+	// schedules every call.
 	Key string
 	// Payload is the opaque body of the task.
 	Payload []byte

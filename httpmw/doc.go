@@ -50,11 +50,24 @@
 //     via MaxAttempts. MaxAttempts <= 1 disables retries (a single try).
 //   - Statuses ([]int): status codes that trigger a retry. Empty defaults to
 //     {429 Too Many Requests, 503 Service Unavailable}.
+//   - Retry (func(req, resp, err) bool): decides in place of Statuses, a
+//     transport error included (resp is nil then). Without it a transport
+//     error is never retried: the server may have got the request, so keep
+//     such retries to idempotent methods or to an idempotency key.
 //   - DisableRetryAfter (bool): when false (default), a retryable response's
 //     Retry-After value (delta-seconds or HTTP-date) is preferred over the
 //     backoff delay, clamped to Backoff.Max when Max > 0.
 //   - Rand (func() float64): source of backoff jitter in [0,1); defaults to
 //     math/rand/v2. Override for deterministic tests.
+//
+// A Retry that retries the transport errors of a GET and a 503 of any request:
+//
+//	Retry: func(req *http.Request, resp *http.Response, err error) bool {
+//	    if err != nil {
+//	        return req.Method == http.MethodGet
+//	    }
+//	    return resp.StatusCode == http.StatusServiceUnavailable
+//	},
 //
 // # Resend count
 //

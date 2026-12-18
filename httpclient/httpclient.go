@@ -38,7 +38,9 @@ type Config struct {
 	// bounds the whole call including retries.
 	Timeout time.Duration
 	// Retry, when non-nil, wraps the transport in retry: 429 and 503 by
-	// default (RetryConfig.Statuses), honoring Retry-After.
+	// default (RetryConfig.Statuses), honoring Retry-After; RetryConfig.Retry
+	// decides instead, transport errors included. The IdempotencyHeader is
+	// set before it, so Retry can retry a POST that carries one.
 	Retry *httpmw.RetryConfig
 	// OAuth2, when non-nil, adds a client_credentials bearer token.
 	OAuth2 *OAuth2Config

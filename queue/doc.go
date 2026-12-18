@@ -91,8 +91,8 @@
 // that, so delivery is at-least-once and handlers must be idempotent. A batch
 // starts no task once it has run Config.Timeout; at shutdown the task being
 // handled is still marked and the rest goes back. A handled task is removed
-// at once; a dead one stays 7 days for inspection, then the cleaner of its
-// queue removes it.
+// at once; a dead one stays 7 days (WithDeadRetention) for inspection, then
+// the cleaner of its queue removes it. Its Key stays taken meanwhile.
 //
 // # Metrics
 //
@@ -112,6 +112,8 @@
 //     Poll (wait after an empty claim, default 1s).
 //   - WithBackoff(retry.Backoff): the retry delay and the attempt limit.
 //   - WithOnPanic(fn): the outcome of a task whose handler panicked.
+//   - WithDeadRetention(d): how long a dead task, and its Key, stays (default
+//     7 days).
 //   - WithMetrics(reg): the registry of the metrics.
 //   - WithFallback(fn): the Mux handler of a kind with no registered handler.
 //   - Registry.Register options: WithEncoder(e) (how the value is written into

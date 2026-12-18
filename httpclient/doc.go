@@ -56,7 +56,8 @@
 //   - Metrics: the registry of the request metrics; nil disables them.
 //   - Timeout: per-request timeout, retries included (default DefaultTimeout).
 //   - Retry: retry 429 and 503 (RetryConfig.Statuses), honoring Retry-After;
-//     nil disables retries.
+//     RetryConfig.Retry decides instead, transport errors included; nil
+//     disables retries.
 //   - OAuth2: client_credentials bearer; nil disables it.
 //   - UserAgent, Version, Environment: "product/version (env)" User-Agent.
 //   - IdempotencyHeader: an idempotency key per call, the same for its retries.

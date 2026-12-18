@@ -47,10 +47,13 @@ func (c Config) lease() time.Duration {
 
 const (
 	// deadRetention is how long a dead task stays in the table for
-	// inspection before the cleaner removes it.
+	// inspection before the cleaner removes it, by default.
 	deadRetention = 7 * 24 * time.Hour
-	// cleanInterval is how often the cleaner of a queue runs.
+	// cleanInterval is how often the cleaner of a queue runs, at most.
 	cleanInterval = time.Hour
+	// minCleanInterval keeps a tiny retention from running the cleaner
+	// without a pause.
+	minCleanInterval = time.Minute
 )
 
 // Option customizes the workers of a queue.
@@ -58,9 +61,10 @@ type Option func(*options)
 
 // options collects the options of Workers.
 type options struct {
-	backoff retry.Backoff
-	onPanic func(ctx context.Context, t Task, p *safetick.PanicError) error
-	metrics prometheus.Registerer
+	backoff       retry.Backoff
+	deadRetention time.Duration
+	onPanic       func(ctx context.Context, t Task, p *safetick.PanicError) error
+	metrics       prometheus.Registerer
 }
 
 // WithBackoff sets the delay before a failed task runs again; a zero field
@@ -83,6 +87,17 @@ func WithOnPanic(fn func(ctx context.Context, t Task, p *safetick.PanicError) er
 	}
 }
 
+// WithDeadRetention sets how long a dead task stays in the table, for
+// inspection, before the cleaner deletes it; d <= 0 keeps the default, 7
+// days. Its Key stays taken as long: a task of the same key cannot be
+// scheduled until the dead one is deleted. The cleaner runs at start and then
+// every hour, or every d when it is shorter, once a minute at most.
+func WithDeadRetention(d time.Duration) Option {
+	return func(o *options) {
+		o.deadRetention = d
+	}
+}
+
 // WithMetrics records the metrics of the queue on reg, labeled with the queue:
 //
 //	skit_queue_handled_total{queue,kind,result}  — tasks by result: ok or error
@@ -101,8 +116,9 @@ func WithMetrics(reg prometheus.Registerer) Option {
 
 // Workers builds the workers of the queue cfg.Queue: Concurrency loops that
 // claim its tasks and run h on each, the cleaner of its dead letters (kept 7
-// days) and, with WithMetrics, the loop of its backlog gauges. Supervise them
-// in a worker.Group; run them on every replica — the claim splits the tasks.
+// days, WithDeadRetention) and, with WithMetrics, the loop of its backlog
+// gauges. Supervise them in a worker.Group; run them on every replica — the
+// claim splits the tasks.
 //
 // The error of h decides the outcome of a task (see JobFunc). A failed task
 // runs again after a backoff (WithBackoff), and its Attempts count only the
@@ -131,7 +147,7 @@ func Workers(log *slog.Logger, q *PG, cfg Config, h JobFunc, opts ...Option) ([]
 	for range cfg.Concurrency {
 		out = append(out, worker.NewPacedLoop(log, loop, proc.PacedTick()))
 	}
-	out = append(out, newCleaner(log, q, cfg.Queue, o.metrics))
+	out = append(out, newCleaner(log, q, cfg.Queue, o))
 	if o.metrics != nil {
 		out = append(out, newBacklogLoop(log, q, cfg.Queue, o.metrics))
 	}
@@ -174,6 +190,7 @@ func newOptions(opts []Option) options {
 	o.backoff.Base = cmp.Or(o.backoff.Base, 2*time.Second)
 	o.backoff.Factor = cmp.Or(o.backoff.Factor, 2)
 	o.backoff.Max = cmp.Or(o.backoff.Max, 5*time.Minute)
+	o.deadRetention = cmp.Or(max(o.deadRetention, 0), deadRetention)
 	return o
 }
 
@@ -193,17 +210,30 @@ func (o options) processorOnPanic() func(context.Context, any, *safetick.PanicEr
 }
 
 // newCleaner builds the loop that removes the dead tasks of queue older than
-// deadRetention, once an hour.
-func newCleaner(log *slog.Logger, q *PG, queue string, reg prometheus.Registerer) *worker.Loop {
-	tick := func(ctx context.Context) error {
-		_, err := q.cleanup(ctx, queue, time.Now().UTC().Add(-deadRetention))
+// the retention of o, at start and then every cleanEvery: a replica restarted
+// more often than that cleans too.
+func newCleaner(log *slog.Logger, q *PG, queue string, o options) *worker.Loop {
+	return worker.NewLoop(log, worker.LoopConfig{
+		Name:               "queue-" + queue + "-cleaner",
+		Interval:           o.cleanEvery(),
+		ImmediateFirstTick: true,
+		Metrics:            o.metrics,
+	}, cleanTick(q, queue, o.deadRetention))
+}
+
+// cleanEvery is how often the cleaner runs: every hour, or every retention
+// when it is shorter, so a dead task stays at most that long past it — but not
+// more often than once a minute.
+func (o options) cleanEvery() time.Duration {
+	return max(min(cleanInterval, o.deadRetention), minCleanInterval)
+}
+
+// cleanTick removes the dead tasks of queue older than retention.
+func cleanTick(q *PG, queue string, retention time.Duration) worker.TickFunc {
+	return func(ctx context.Context) error {
+		_, err := q.cleanup(ctx, queue, time.Now().UTC().Add(-retention))
 		return err
 	}
-	return worker.NewLoop(log, worker.LoopConfig{
-		Name:     "queue-" + queue + "-cleaner",
-		Interval: cleanInterval,
-		Metrics:  reg,
-	}, tick)
 }
 
 // consumer is the source, handler and sink of the processor of one queue.

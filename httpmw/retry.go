@@ -21,6 +21,12 @@ type RetryConfig struct {
 	// Statuses are the response status codes that trigger a retry. When empty it
 	// defaults to {429 Too Many Requests, 503 Service Unavailable}.
 	Statuses []int
+	// Retry, when set, decides in place of Statuses whether to retry an
+	// attempt: resp is nil when err is not. By default a transport error is
+	// never retried, since the server may have got the request: a retry on one
+	// can run a POST twice, so keep it to idempotent methods or to requests
+	// with an idempotency key (IdempotencyKey).
+	Retry func(req *http.Request, resp *http.Response, err error) bool
 	// DisableRetryAfter turns off honoring the server's Retry-After header. By
 	// default (false) a Retry-After value (delta-seconds or HTTP-date) on a
 	// retryable response is used in preference to the backoff delay, clamped to
@@ -96,15 +102,16 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 
 		resp, err = t.next.RoundTrip(attemptRequest(req, attempt))
-		// A transport error or a non-retryable status ends the loop immediately.
-		if err != nil || !t.statuses[resp.StatusCode] || attempt >= maxAttempts {
+		if attempt >= maxAttempts || !t.retry(req, resp, err) {
 			return resp, err
 		}
 
 		delay := t.delay(attempt, resp)
-		// Close lets the connection be reused for the retry: since Go 1.27
-		// net/http drains a small unread HTTP/1 body on Close by itself.
-		_ = resp.Body.Close()
+		if resp != nil {
+			// Close lets the connection be reused for the retry: since Go 1.27
+			// net/http drains a small unread HTTP/1 body on Close by itself.
+			_ = resp.Body.Close()
+		}
 
 		select {
 		case <-req.Context().Done():
@@ -114,10 +121,20 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
+// retry reports whether to retry the attempt that gave resp and err: as
+// RetryConfig.Retry says when set, otherwise on a status of Statuses.
+func (t *RetryTransport) retry(req *http.Request, resp *http.Response, err error) bool {
+	if t.cfg.Retry != nil {
+		return t.cfg.Retry(req, resp, err)
+	}
+	return err == nil && t.statuses[resp.StatusCode]
+}
+
 // delay picks the wait before the next attempt: the Retry-After header when
-// present and honored, otherwise the backoff delay for this attempt.
+// present and honored, otherwise the backoff delay for this attempt. A failed
+// attempt has no response, so no header.
 func (t *RetryTransport) delay(attempt int, resp *http.Response) time.Duration {
-	if !t.cfg.DisableRetryAfter {
+	if resp != nil && !t.cfg.DisableRetryAfter {
 		if d, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
 			if maxDelay := t.cfg.Backoff.Max; maxDelay > 0 && d > maxDelay {
 				d = maxDelay

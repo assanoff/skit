@@ -151,6 +151,51 @@ func TestPGMarksStatsCleanup(t *testing.T) {
 	is.Equal(st.Dead, int64(1))
 }
 
+// The cleaner deletes the dead tasks older than the retention: 7 days by
+// default, WithDeadRetention otherwise.
+func TestCleanerRetention(t *testing.T) {
+	is := is.New(t)
+	ctx := t.Context()
+	q := newPG(t)
+	schedule(t, q, Params{Queue: "a", Kind: "dead"})
+	now := time.Now().UTC()
+	claimed, err := q.claim(ctx, "a", now, time.Minute, 10)
+	is.NoErr(err)
+	is.NoErr(q.markFailed(ctx, claimed[0], "bad", true, now.Add(-48*time.Hour), now))
+
+	is.NoErr(cleanTick(q, "a", newOptions(nil).deadRetention)(ctx))
+	st, err := q.stats(ctx, "a", now)
+	is.NoErr(err)
+	is.Equal(st.Dead, int64(1)) // two days old: kept for 7
+
+	is.NoErr(cleanTick(q, "a", 24*time.Hour)(ctx))
+	st, err = q.stats(ctx, "a", now)
+	is.NoErr(err)
+	is.Equal(st.Dead, int64(0))
+}
+
+// A retention of zero or less keeps the default.
+func TestDeadRetentionDefault(t *testing.T) {
+	is := is.New(t)
+	week := 7 * 24 * time.Hour
+	is.Equal(newOptions(nil).deadRetention, week)
+	is.Equal(newOptions([]Option{WithDeadRetention(-time.Hour)}).deadRetention, week)
+	is.Equal(newOptions([]Option{WithDeadRetention(time.Hour)}).deadRetention, time.Hour)
+}
+
+// The cleaner runs every hour, or every retention when it is shorter: a dead
+// task stays no longer than that past its retention. It runs once a minute at
+// most, so a tiny retention does not keep it deleting without a pause.
+func TestCleanEvery(t *testing.T) {
+	is := is.New(t)
+	every := func(d time.Duration) time.Duration {
+		return newOptions([]Option{WithDeadRetention(d)}).cleanEvery()
+	}
+	is.Equal(newOptions(nil).cleanEvery(), time.Hour)
+	is.Equal(every(5*time.Minute), 5*time.Minute)
+	is.Equal(every(time.Millisecond), time.Minute)
+}
+
 // tick runs one claim of the processor of cfg over h.
 func tick(ctx context.Context, t *testing.T, q *PG, cfg Config, h JobFunc, opts ...Option) {
 	t.Helper()

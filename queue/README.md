@@ -169,8 +169,10 @@ A batch starts no task once it has run `Timeout`, so no task is handled past
 its lease. At shutdown the task being handled is still marked, and the rest of
 the batch goes back untouched.
 
-A handled task is removed at once. A dead one stays 7 days for inspection;
-then the cleaner of its queue removes it.
+A handled task is removed at once. A dead one stays 7 days for inspection
+(`WithDeadRetention` sets another time); then the cleaner of its queue removes
+it. Its `Key` stays taken meanwhile: a task of the same key cannot be
+scheduled until the dead one is gone.
 
 ## Metrics
 
