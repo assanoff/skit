@@ -4,6 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/matryer/is"
+
+	"github.com/assanoff/skit/closer"
 	"github.com/assanoff/skit/dim"
 )
 
@@ -108,4 +111,25 @@ func TestInitDepsStopsAtFirstError(t *testing.T) {
 	if registered != 1 {
 		t.Fatalf("registered = %d, want 1 (only the first initializer's cleanup)", registered)
 	}
+}
+
+// InitDepsWith registers the cleanups with the closer it is given.
+func TestInitDepsWith(t *testing.T) {
+	is := is.New(t)
+	type deps struct{}
+	var closed []string
+	cleanup := func(name string) Initializer[deps] {
+		return func(*deps) (dim.CleanupFunc, error) {
+			return func() error {
+				closed = append(closed, name)
+				return nil
+			}, nil
+		}
+	}
+	c := closer.New()
+
+	is.NoErr(InitDepsWith(c, &deps{}, []Initializer[deps]{cleanup("a"), cleanup("b")}))
+	is.Equal(len(closed), 0)
+	is.NoErr(c.CloseSync())
+	is.Equal(len(closed), 2)
 }

@@ -29,7 +29,23 @@ type Initializer[D any] func(*D) (dim.CleanupFunc, error)
 // This is the reusable form of the per-app InitDeps loop: declare a
 // []app.Initializer[Deps] and call app.InitDeps(&deps, inits).
 func InitDeps[D any](d *D, inits []Initializer[D]) error {
-	return initDeps(d, inits, closer.Add)
+	return InitDepsWith(nil, d, inits)
+}
+
+// InitDepsWith is InitDeps that registers the cleanups with c, the global
+// closer when c is nil; the caller releases them by closing that closer.
+func InitDepsWith[D any](c *closer.Closer, d *D, inits []Initializer[D]) error {
+	add, _ := closing(c)
+	return initDeps(d, inits, add)
+}
+
+// closing returns Add and CloseSync of c, or of the global closer when c is
+// nil.
+func closing(c *closer.Closer) (add func(func() error), closeSync func() error) {
+	if c == nil {
+		return closer.Add, closer.CloseSync
+	}
+	return c.Add, c.CloseSync
 }
 
 // initDeps is the registrar-injectable core, kept separate so tests can observe

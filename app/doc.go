@@ -29,6 +29,17 @@
 // then releases every cleanup of the global closer in LIFO order. Without Run,
 // the caller releases them with a deferred closer.CloseSync.
 //
+// The global closer closes once a process. Where the application runs more
+// than once in a process, such as in tests, each run takes a closer of its
+// own: InitDepsWith registers the cleanups with it, and the Closer field of
+// RunConfig or CommandConfig releases them.
+//
+//	c := closer.New()
+//	if err := app.InitDepsWith(c, d, Initializers); err != nil {
+//		return errors.Join(err, c.CloseSync())
+//	}
+//	return app.Run(ctx, app.RunConfig{Logger: log, Closer: c}, httpSrv)
+//
 // Each initializer typically assigns a dim.Provider built from a provider
 // factory (value, cleanup, error) and returns that cleanup, so deps declares
 // WHAT to build and provider declares HOW.
@@ -66,6 +77,7 @@
 //   - Initializer[D]: func(*D) (dim.CleanupFunc, error) — builds one dependency.
 //   - InitDeps[D]: run a []Initializer[D], registering cleanups with the global
 //     closer; stops at the first error.
+//   - InitDepsWith[D]: InitDeps with a closer of one's own.
 //   - Run: supervise worker.Runnables until a signal or failure, then graceful
 //     shutdown + closer release. The serve-command entry point.
 //   - RunCommand[D]: bootstrap a one-shot CLI command — init a subset of deps,

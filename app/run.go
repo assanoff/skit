@@ -24,13 +24,16 @@ type RunConfig struct {
 	ShutdownTimeout time.Duration
 	// Signals override the shutdown signals (default SIGINT, SIGTERM).
 	Signals []os.Signal
+	// Closer releases the resources when Run ends; nil, the default, is the
+	// global closer (see the package doc for when to take one of your own).
+	Closer *closer.Closer
 }
 
 // Run supervises the given runnables until a shutdown signal arrives or one of
 // them fails, then performs a graceful shutdown and releases every resource
-// registered with the global closer (LIFO). It owns the signal context and the
-// closer lifecycle, so a serve command shrinks to: build deps, build the server
-// set, call Run.
+// registered with cfg.Closer (LIFO). It owns the signal context and the closer
+// lifecycle, so a serve command shrinks to: build deps, build the server set,
+// call Run.
 //
 // It returns nil on a clean, signal-driven shutdown and the triggering error
 // when a runnable fails on its own.
@@ -44,7 +47,8 @@ func Run(ctx context.Context, cfg RunConfig, runnables ...worker.Runnable) error
 	defer stop()
 	// Release resources (DB, tracer, broker, ...) in LIFO order, even on a
 	// supervisor error during startup.
-	defer func() { _ = closer.CloseSync() }()
+	_, closeSync := closing(cfg.Closer)
+	defer func() { _ = closeSync() }()
 
 	g := worker.NewGroup(cfg.Logger, worker.GroupConfig{ShutdownTimeout: cfg.ShutdownTimeout})
 	g.Add(runnables...)
@@ -61,12 +65,15 @@ type CommandConfig struct {
 	// context passed to fn is canceled when one arrives, so a long command can
 	// abort cleanly.
 	Signals []os.Signal
+	// Closer takes the cleanups of the initializers and releases them when
+	// the command ends; nil, the default, is the global closer.
+	Closer *closer.Closer
 }
 
 // RunCommand bootstraps a one-shot command: it initializes the given (possibly
-// partial) set of dependencies on d — registering their cleanups with the global
-// closer — runs fn with a signal-cancelable context, then releases every
-// resource via the closer (LIFO), even when fn fails.
+// partial) set of dependencies on d — registering their cleanups with
+// cfg.Closer — runs fn with a signal-cancelable context, then releases every
+// resource via that closer (LIFO), even when fn fails.
 //
 // This is the CLI counterpart of Run: a command (e.g. connect to the DB, run a
 // business function, publish to a queue) assembles only the dependencies it
@@ -81,9 +88,10 @@ func RunCommand[D any](ctx context.Context, cfg CommandConfig, d *D, inits []Ini
 
 	sigCtx, stop := signal.NotifyContext(ctx, sigs...)
 	defer stop()
-	defer func() { _ = closer.CloseSync() }()
+	add, closeSync := closing(cfg.Closer)
+	defer func() { _ = closeSync() }()
 
-	if err := InitDeps(d, inits); err != nil {
+	if err := initDeps(d, inits, add); err != nil {
 		return err
 	}
 	return fn(sigCtx, d)
