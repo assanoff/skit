@@ -71,6 +71,22 @@
 //
 //	handle("POST /widgets", h.create, auth.Guard(v, "admin"))
 //
+// GuardWith is Guard with a GuardConfig: Token takes the token from elsewhere
+// than the bearer header, such as APIKey, and Allow is a rule of one's own
+// over the principal and the request — an admin or the user themselves:
+//
+//	auth.GuardWith(auth.GuardConfig{
+//	    Verifier: v,
+//	    Allow: func(r *http.Request, p *auth.Principal) bool {
+//	        return p.HasRole("admin") ||
+//	            (p.Subject != "" && p.Subject == r.PathValue("id"))
+//	    },
+//	})
+//
+// PathValue is empty on a route without the wildcard, and so is the Subject
+// of a token without "sub": a rule that compares them checks that they are
+// set, or it lets such a token through on every route of a group.
+//
 // # JWTConfig
 //
 // Exactly one key source must be set: HMACSecret, RSAPublicKeyPEM, ECPublicKeyPEM,

@@ -411,6 +411,16 @@ RabbitMQ возвращал сообщение в очередь сразу и �
   обновления его кэша метаданных (до 6 с); у `rabbitmq.WithTimeout` зависшие попытки съедают 15 минут
   удержания, и при `MaxAttempts × d` больше них сообщение уходит в очередь заново, не дойдя до dead
   letter.
+- группа 5 — 2026-12-18: `auth.GuardWith(auth.GuardConfig{Verifier, Roles, Token, Allow})`; `Guard` и
+  `AuthenticateApp` — те же проверки через общий `guard`, ответы прежние. Отступление от решения:
+  `Allow func(r *http.Request, p *Principal) bool`, а не `func(*Principal) bool` — правило «админ или сам
+  пользователь» (`p.Subject == r.PathValue("id")`, в skit-x это `PUT /users/{id}`) без запроса не
+  написать. Без своего `Token` нет токена — «missing bearer token», со своим — «missing token».
+  code-review: правило из doc `p.Subject == r.PathValue("id")` пропускало токен без `sub` (`Subject` пуст)
+  на маршруте без `{id}` (`PathValue` пуст) — при guard на группе `viewer` получал `DELETE /users`. В doc и
+  примере правило сравнивает только непустой `Subject`, doc поля `Allow` об этом предупреждает; пример
+  проверяет `DELETE /users` таким токеном. Второе: `Allow` молча отменял `Roles` — теперь при обоих нужны
+  оба.
 
 Не делаем (§4): своя кривая пауз для `queue` и `httpmw`, свои теги `validate`. `auth` для gRPC — 35.13.
 

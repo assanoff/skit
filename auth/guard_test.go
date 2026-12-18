@@ -106,3 +106,72 @@ func TestRequireRoleAppNoRolesDenies(t *testing.T) {
 	is.True(isErr)                          // authenticated but no roles configured
 	is.Equal(e.Code, errs.PermissionDenied) // denied by default
 }
+
+// signedBy signs a token of the test verifier for sub with roles.
+func signedBy(t *testing.T, sub string, roles ...any) string {
+	t.Helper()
+	return signHMAC(t, jwt.MapClaims{
+		"sub": sub, "iss": "test-iss", "roles": roles,
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+}
+
+// guardCode runs a request through h and returns the code of its error,
+// errs.OK when the request passes.
+func guardCode(h rest.HandlerFunc, r *http.Request) errs.Code {
+	if e, ok := h(r.Context(), r).(*errs.Error); ok {
+		return e.Code
+	}
+	return errs.OK
+}
+
+// GuardWith takes the token with Token, in place of the bearer header.
+func TestGuardWithToken(t *testing.T) {
+	is := is.New(t)
+	h := GuardWith(GuardConfig{
+		Verifier: testVerifier(t),
+		Token: func(r *http.Request) (string, bool) {
+			return APIKey(r, "X-Api-Key")
+		},
+	})(okHandler)
+
+	r := httptest.NewRequest(http.MethodPost, "/x", nil)
+	r.Header.Set("X-Api-Key", signedBy(t, "u"))
+	is.Equal(guardCode(h, r), errs.OK)
+
+	r = httptest.NewRequest(http.MethodPost, "/x", nil)
+	r.Header.Set("Authorization", "Bearer "+signedBy(t, "u"))
+	resp := h(r.Context(), r)
+	e, isErr := resp.(*errs.Error)
+	is.True(isErr)
+	is.Equal(e.Code, errs.Unauthenticated)
+	is.Equal(e.Message, "missing token") // not a bearer token it asks for
+}
+
+// With both Roles and Allow set, a principal needs both: one of the roles,
+// and the yes of Allow (the rule of an admin or the user themselves, Allow
+// alone, is in ExampleGuardWith).
+func TestGuardWithRolesAndAllow(t *testing.T) {
+	is := is.New(t)
+	h := GuardWith(GuardConfig{
+		Verifier: testVerifier(t),
+		Roles:    []string{"editor"},
+		Allow: func(r *http.Request, p *Principal) bool {
+			return p.Subject == r.PathValue("id")
+		},
+	})(okHandler)
+
+	put := func(id string, roles ...any) *http.Request {
+		r := httptest.NewRequest(http.MethodPut, "/users/"+id, nil)
+		r.SetPathValue("id", id)
+		r.Header.Set("Authorization", "Bearer "+signedBy(t, "u1", roles...))
+		return r
+	}
+	is.Equal(guardCode(h, put("u1", "editor")), errs.OK)
+	is.Equal(guardCode(h, put("u2", "editor")), errs.PermissionDenied) // Allow says no
+	is.Equal(guardCode(h, put("u1", "viewer")), errs.PermissionDenied) // no role
+}
+
+func okHandler(_ context.Context, _ *http.Request) rest.ResponseEncoder {
+	return rest.JSON("ok")
+}

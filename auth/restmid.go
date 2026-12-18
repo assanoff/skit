@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/assanoff/skit/errs"
 	"github.com/assanoff/skit/rest"
@@ -17,17 +18,33 @@ import (
 //
 //	handle("POST /widgets", h.create, auth.AuthenticateApp(verifier))
 func AuthenticateApp(v Verifier) rest.MidFunc {
+	return guard(v, BearerToken, "missing bearer token", nil)
+}
+
+// guard verifies the token that token takes from a request, then asks allow,
+// when set, whether the principal may make it; missing is the message of a
+// request without a token.
+func guard(
+	v Verifier,
+	token func(*http.Request) (string, bool),
+	missing string,
+	allow func(*http.Request, *Principal) bool,
+) rest.MidFunc {
 	return func(next rest.HandlerFunc) rest.HandlerFunc {
 		return func(ctx context.Context, r *http.Request) rest.ResponseEncoder {
-			token, ok := BearerToken(r)
+			tok, ok := token(r)
 			if !ok {
-				return errs.Newf(errs.Unauthenticated, "missing bearer token").
+				return errs.Newf(errs.Unauthenticated, "%s", missing).
 					WithMessageID("auth.missing_token")
 			}
-			p, err := v.Verify(ctx, token)
+			p, err := v.Verify(ctx, tok)
 			if err != nil {
 				return errs.Wrapf(errs.Unauthenticated, err, "invalid token").
 					WithMessageID("auth.invalid_token")
+			}
+			if allow != nil && !allow(r, p) {
+				return errs.Newf(errs.PermissionDenied, "insufficient permissions").
+					WithMessageID("auth.forbidden")
 			}
 			return next(WithPrincipal(ctx, p), r)
 		}
@@ -87,10 +104,11 @@ func RequireRoleApp(roles ...string) rest.MidFunc {
 	}
 }
 
-// Guard is the common case sealed into one rest.MidFunc: it composes
-// AuthenticateApp and RequireRoleApp (via rest.Chain) so a single value verifies
-// the bearer token, stores the Principal, and requires at least one of roles
-// (authentication alone when no roles are given).
+// Guard is the common case sealed into one rest.MidFunc: a single value
+// verifies the bearer token, stores the Principal, and requires at least one
+// of roles (authentication alone when no roles are given), as AuthenticateApp
+// and RequireRoleApp do together. GuardWith takes the token and the rule of
+// one's own.
 //
 // It returns nil when v is nil — a no-op that the rest.Handle seam and
 // ChainMiddleware skip — so a caller can build it unconditionally and stay public
@@ -101,14 +119,58 @@ func RequireRoleApp(roles ...string) rest.MidFunc {
 //	guard := auth.Guard(verifier, "admin") // nil (public) when verifier is nil
 //	handle("POST /widgets", h.create, guard)
 func Guard(v Verifier, roles ...string) rest.MidFunc {
-	if v == nil {
+	return GuardWith(GuardConfig{Verifier: v, Roles: roles})
+}
+
+// GuardConfig configures GuardWith; only Verifier is needed.
+type GuardConfig struct {
+	// Verifier checks the token. Nil makes GuardWith return nil, a guard that
+	// lets every request through: auth is disabled.
+	Verifier Verifier
+	// Roles are the roles a principal needs one of; with none, any verified
+	// principal passes.
+	Roles []string
+	// Token takes the token from a request; BearerToken by default. A request
+	// without one is Unauthenticated.
+	Token func(r *http.Request) (string, bool)
+	// Allow, when set, decides whether the principal may make the request;
+	// false is PermissionDenied. With Roles set too, a principal needs both.
+	// It sees the request, so a rule can read its path or method — but
+	// PathValue is empty on a route without the wildcard, as Subject is in a
+	// token without "sub": compare them only when they are set. A check that
+	// needs storage belongs in the core, since a failed lookup here could only
+	// answer 403.
+	Allow func(r *http.Request, p *Principal) bool
+}
+
+// GuardWith is Guard with the token and the rule of one's own: it takes the
+// token with cfg.Token, verifies it, checks cfg.Roles and asks cfg.Allow,
+// and stores the Principal for the handler.
+//
+//	guard := auth.GuardWith(auth.GuardConfig{
+//	    Verifier: verifier,
+//	    Token: func(r *http.Request) (string, bool) {
+//	        return auth.APIKey(r, "X-API-Key")
+//	    },
+//	    Allow: func(r *http.Request, p *auth.Principal) bool {
+//	        return p.HasRole("admin") ||
+//	            (p.Subject != "" && p.Subject == r.PathValue("id"))
+//	    },
+//	})
+//	handle("PUT /users/{id}", h.update, guard)
+func GuardWith(cfg GuardConfig) rest.MidFunc {
+	if cfg.Verifier == nil {
 		return nil
 	}
-	// With no roles the intent is unambiguous — verify the token and require a
-	// principal, nothing more. Compose AuthenticateApp alone rather than
-	// RequireRoleApp (which denies when given no roles).
-	if len(roles) == 0 {
-		return AuthenticateApp(v)
+	allow := cfg.Allow
+	if len(cfg.Roles) > 0 {
+		roles, also := slices.Clone(cfg.Roles), cfg.Allow
+		allow = func(r *http.Request, p *Principal) bool {
+			return p.HasAnyRole(roles...) && (also == nil || also(r, p))
+		}
 	}
-	return rest.Chain(AuthenticateApp(v), RequireRoleApp(roles...))
+	if cfg.Token == nil {
+		return guard(cfg.Verifier, BearerToken, "missing bearer token", allow)
+	}
+	return guard(cfg.Verifier, cfg.Token, "missing token", allow)
 }

@@ -71,6 +71,44 @@ func Example() {
 	// 200 {"deleted_by":"u-2"}
 }
 
+// GuardWith takes a rule of one's own: an admin, or the user themselves, may
+// change a user. The rule reads the id from the path of the request; on a
+// route without {id} it is empty, as is the subject of a token without sub,
+// so the rule compares them only when there is a subject.
+func ExampleGuardWith() {
+	v, err := auth.NewJWTVerifier(auth.JWTConfig{HMACSecret: secret, Issuer: "shop"})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	guard := auth.GuardWith(auth.GuardConfig{
+		Verifier: v,
+		Allow: func(r *http.Request, p *auth.Principal) bool {
+			return p.HasRole("admin") || (p.Subject != "" && p.Subject == r.PathValue("id"))
+		},
+	})
+
+	r := router.New()
+	users := r.WithApp(guard)
+	users.HandleApp("PUT /users/{id}", func(ctx context.Context, req *http.Request) rest.ResponseEncoder {
+		p, _ := auth.PrincipalFromContext(ctx)
+		return rest.JSON(map[string]string{"user": req.PathValue("id"), "by": p.Subject})
+	})
+	users.HandleApp("DELETE /users", func(_ context.Context, _ *http.Request) rest.ResponseEncoder {
+		return rest.JSON("all deleted")
+	})
+
+	call(r, http.MethodPut, "/users/u-1", sign("u-1", "viewer"))
+	call(r, http.MethodPut, "/users/u-2", sign("u-1", "viewer"))
+	call(r, http.MethodPut, "/users/u-2", sign("u-9", "admin"))
+	call(r, http.MethodDelete, "/users", sign("", "viewer"))
+	// Output:
+	// 200 {"by":"u-1","user":"u-1"}
+	// 403 {"code":"permission_denied","detail":"insufficient permissions"}
+	// 200 {"by":"u-9","user":"u-2"}
+	// 403 {"code":"permission_denied","detail":"insufficient permissions"}
+}
+
 // Authenticate and RequireRole are the net/http forms, for a handler outside
 // the typed layer.
 func ExampleAuthenticate() {
