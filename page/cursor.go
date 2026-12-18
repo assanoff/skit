@@ -22,13 +22,12 @@ type Cursor struct {
 // (DefaultRowsPerPage when not positive). token is the opaque value from a prior
 // page's next/prev link (empty for the first page).
 func NewCursor(token string, limit int) Cursor {
-	switch {
-	case limit <= 0:
-		limit = DefaultRowsPerPage
-	case limit > MaxRowsPerPage:
-		limit = MaxRowsPerPage
-	}
-	return Cursor{token: token, limit: limit}
+	return Limits{}.NewCursor(token, limit)
+}
+
+// NewCursor is the package NewCursor with the page sizes of l.
+func (l Limits) NewCursor(token string, limit int) Cursor {
+	return Cursor{token: token, limit: l.clamp(limit)}
 }
 
 // Token is the opaque cursor token (empty for the first page).

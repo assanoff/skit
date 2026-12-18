@@ -48,10 +48,11 @@ message Get{{.Type}}Response {
 
 message List{{.PluralType}}Request {
   // Offset paging (1-based). Unset/zero falls back to the first page and the
-  // default page size; page_size is at most page.MaxRowsPerPage, so a page
-  // shorter than page_size is the last one. The REST list also exposes
-  // ?order_by and filters; add matching fields here when the gRPC client
-  // needs them.
+  // default page size. The lte of page_size is page.MaxRowsPerPage: keep it
+  // equal to the max rows the handler pages with (the MaxRows of its
+  // page.Limits, if any), so a page shorter than page_size is the last one.
+  // The REST list also exposes ?order_by and filters; add matching fields
+  // here when the gRPC client needs them.
   int32 page = 1;
   int32 page_size = 2 [(buf.validate.field).int32 = {gte: 0, lte: 100}];
 }

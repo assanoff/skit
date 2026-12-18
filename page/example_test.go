@@ -55,3 +55,19 @@ func ExampleNewCursor() {
 	// "" 10
 	// 2026-11-03T10:00:00Z|42 50 <nil>
 }
+
+// A service whose lists take bigger pages keeps its Limits in one place and
+// parses, builds and caps with them; the zero Limits are the package defaults.
+func ExampleLimits() {
+	limits := page.Limits{DefaultRows: 50, MaxRows: 500}
+
+	pg, _ := limits.Parse("", "")
+	fmt.Println(pg.RowsPerPage())
+	_, err := limits.Parse("1", "1000")
+	fmt.Println(err)
+	fmt.Println(limits.New(1, 1000).RowsPerPage(), limits.NewCursor("", 0).Limit())
+	// Output:
+	// 50
+	// rows value too large, must be 500 or less
+	// 500 50
+}

@@ -17,6 +17,17 @@
 // defaulting non-positive rows to DefaultRowsPerPage. Pair the result with
 // rest.Result to return a paginated list envelope.
 //
+// # Limits
+//
+// The functions take the package sizes: DefaultRowsPerPage by default,
+// MaxRowsPerPage at most. A service with other sizes keeps them in a Limits and calls its methods, which
+// are the same functions:
+//
+//	var limits = page.Limits{DefaultRows: 50, MaxRows: 500}
+//
+//	pg, err := limits.Parse(r.URL.Query().Get("page"), r.URL.Query().Get("rows"))
+//	c := limits.NewCursor(r.URL.Query().Get("cursor"), limit)
+//
 // # Cursor paging
 //
 // Cursor (keyset) paging is also supported via Cursor: an opaque token plus a

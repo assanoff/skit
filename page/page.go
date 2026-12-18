@@ -1,6 +1,7 @@
 package page
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +17,31 @@ const (
 	MaxRowsPerPage = 100
 )
 
+// Limits are the page sizes of a service: DefaultRows when a request asks for
+// none, MaxRows at most. A field of zero or less takes the package default,
+// DefaultRowsPerPage or MaxRowsPerPage, and a DefaultRows above MaxRows is cut
+// to it. The functions Parse, New and NewCursor use the zero Limits.
+type Limits struct {
+	DefaultRows int
+	MaxRows     int
+}
+
+// rows returns the default and the max rows per page of l.
+func (l Limits) rows() (def, most int) {
+	most = cmp.Or(max(l.MaxRows, 0), MaxRowsPerPage)
+	def = min(cmp.Or(max(l.DefaultRows, 0), DefaultRowsPerPage), most)
+	return def, most
+}
+
+// clamp returns rows within [1, max] of l, the default of l when not positive.
+func (l Limits) clamp(rows int) int {
+	def, most := l.rows()
+	if rows <= 0 {
+		return def
+	}
+	return min(rows, most)
+}
+
 // Page represents the requested page and rows per page.
 type Page struct {
 	number int
@@ -27,6 +53,12 @@ type Page struct {
 // defaults; out-of-range or non-numeric values are errors a handler should map
 // to a 400.
 func Parse(page, rowsPerPage string) (Page, error) {
+	return Limits{}.Parse(page, rowsPerPage)
+}
+
+// Parse is the package Parse with the page sizes of l.
+func (l Limits) Parse(page, rowsPerPage string) (Page, error) {
+	def, most := l.rows()
 	number := DefaultPageNumber
 	if page != "" {
 		var err error
@@ -36,7 +68,7 @@ func Parse(page, rowsPerPage string) (Page, error) {
 		}
 	}
 
-	rows := DefaultRowsPerPage
+	rows := def
 	if rowsPerPage != "" {
 		var err error
 		rows, err = strconv.Atoi(rowsPerPage)
@@ -53,8 +85,8 @@ func Parse(page, rowsPerPage string) (Page, error) {
 		return Page{}, errors.New("rows value too small, must be larger than 0")
 	}
 
-	if rows > MaxRowsPerPage {
-		return Page{}, fmt.Errorf("rows value too large, must be %d or less", MaxRowsPerPage)
+	if rows > most {
+		return Page{}, fmt.Errorf("rows value too large, must be %d or less", most)
 	}
 
 	// Guard against an Offset() overflow: (number-1)*rows must stay within int.
@@ -80,18 +112,15 @@ func MustParse(page, rowsPerPage string) Page {
 // Parse, it is lenient: a non-positive number or rows-per-page falls back to the
 // default, and rows above MaxRowsPerPage are capped rather than rejected.
 func New(number, rowsPerPage int) Page {
+	return Limits{}.New(number, rowsPerPage)
+}
+
+// New is the package New with the page sizes of l.
+func (l Limits) New(number, rowsPerPage int) Page {
 	if number < 1 {
 		number = DefaultPageNumber
 	}
-
-	switch {
-	case rowsPerPage <= 0:
-		rowsPerPage = DefaultRowsPerPage
-	case rowsPerPage > MaxRowsPerPage:
-		rowsPerPage = MaxRowsPerPage
-	}
-
-	return Page{number: number, rows: rowsPerPage}
+	return Page{number: number, rows: l.clamp(rowsPerPage)}
 }
 
 // String implements the stringer interface.
