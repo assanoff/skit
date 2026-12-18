@@ -70,7 +70,7 @@
 // would bring it back at once, again and again. It takes one handler goroutine
 // meanwhile; raise Concurrency for the others to go on. WithBackoff sets the
 // pauses and the limit of attempts; by default there is none. WithTimeout
-// bounds one attempt, at 15 minutes at most.
+// bounds one attempt, at 10 minutes at most.
 //
 // RabbitMQ closes the channel of a consumer that keeps a delivery without an
 // ack for 30 minutes (consumer_timeout), so the consumer requeues a message it

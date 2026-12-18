@@ -387,7 +387,8 @@ RabbitMQ возвращал сообщение в очередь сразу и �
   и брокер закрыл бы канал. simplify предложил считать в `Hold` и `Timeout` следующей попытки; code-review
   показал, что так быстрый сбой при `Timeout` ≥ 15 минут сразу возвращает сообщение брокеру — горячий цикл
   без пауз и без dead letter; так же обрывались повторы dead letter. Откатили. Вместо этого
-  `rabbitmq.WithTimeout` не больше 15 минут: попытка начинается в пределах 15 минут и кончается до 30.
+  `rabbitmq.WithTimeout` не больше 10 минут: попытка начинается в пределах 15 минут и кончается за 5 до
+  30 — успевают dead letter и ack (code-review группы 3: с пределом в 15 минут запаса не было).
   Тесты `TestHandleHoldIgnoresTimeout`, `TestHandleDeadLetterRetriesWithTimeout`, `TestWithTimeout`.
 - code-review: тест `WithoutTopicCreation` ничего не проверял — первая запись и обычного издателя падает с
   `UnknownTopicOrPartition`, пока брокер создаёт топик, а `ReadPartitions("widgets.typo")` сам просит его

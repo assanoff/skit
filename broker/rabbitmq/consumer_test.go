@@ -12,13 +12,15 @@ import (
 )
 
 // WithTimeout reaches the runner, which bounds every attempt of the handler
-// with it (see the tests of consume), at most maxHold: an attempt starts within
-// the hold, so it then ends before the consumer_timeout of RabbitMQ.
+// with it (see the tests of consume), at 10 minutes at most: an attempt starts
+// within the 15 minutes of the hold, so it ends 5 minutes before the
+// consumer_timeout of RabbitMQ, in time for the dead letter and the ack.
 func TestWithTimeout(t *testing.T) {
 	is := is.New(t)
 	for d, want := range map[time.Duration]time.Duration{
 		time.Minute:      time.Minute,
-		20 * time.Minute: maxHold,
+		15 * time.Minute: 10 * time.Minute,
+		20 * time.Minute: 10 * time.Minute,
 	} {
 		var c Consumer
 		WithTimeout(d).applyConsumer(&c)

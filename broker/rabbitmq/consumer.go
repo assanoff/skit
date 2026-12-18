@@ -28,6 +28,11 @@ const RoutingKeyHeader = "routing-key"
 // ack for 30 minutes (consumer_timeout), so the message goes back well before.
 const maxHold = 15 * time.Minute
 
+// maxTimeout bounds WithTimeout: an attempt starts within maxHold, so it ends
+// 5 minutes before the consumer_timeout of RabbitMQ, in time for the dead
+// letter and the ack.
+const maxTimeout = 10 * time.Minute
+
 // ConsumerConfig configures a Consumer.
 type ConsumerConfig struct {
 	// Queue is the queue to consume from (declared durable unless it already
