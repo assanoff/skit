@@ -43,15 +43,17 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 }
 
 // Save inserts a new audit log entry. A version the model already has is
-// dbx.ErrDBDuplicatedEntry: the insert skips it rather than violate the unique
-// key, which would abort the transaction the store runs in.
+// dbx.ErrDBDuplicatedEntry: the insert skips a row a unique key of the table
+// already holds rather than violate it, which would abort the transaction the
+// store runs in. Any unique key: a table of the service's own migration may
+// hold another one than Schema.
 func (s *Store) Save(ctx context.Context, al auditlog.AuditLog) error {
 	const q = `
 		INSERT INTO audit_log
 			(model_id, model_type, version, method, path, payload, created_at, created_by)
 		VALUES
 			(:model_id, :model_type, :version, :method, :path, :payload, :created_at, :created_by)
-		ON CONFLICT (model_type, model_id, version) DO NOTHING`
+		ON CONFLICT DO NOTHING`
 	n, err := dbx.NamedExecRowsAffected(ctx, s.db, q, toDBAuditLog(al))
 	if err != nil {
 		return fmt.Errorf("save: %w", err)

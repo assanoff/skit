@@ -218,6 +218,11 @@ RabbitMQ возвращал сообщение в очередь сразу и �
    `dbx.ErrDBDuplicatedEntry`, транзакция остаётся живой, и `Create` пишет следующую версию. Тест
    `TestCreateRaceInTran`. В skit-x аудит пишется на пуле, там этого не случалось.
 
+   Находка `code-review` к исправлению: вставка была с `ON CONFLICT (model_type, model_id, version)`, и в
+   таблице из своей миграции с другим уникальным ключом (например, разбитой по `created_at`, где эта колонка
+   обязана войти в ключ) каждая запись падала с `42P10`. Теперь `ON CONFLICT DO NOTHING` без имени ключа. Тест
+   `TestSaveUnderOtherUniqueKey`.
+
 Дефекты исправлены по skill `feature`, прямо в `master` (решение владельца), без e2e. Тесты сначала падали на
 старом коде, потом прошли; `make check` и тесты `auditlog` на Postgres зелёные.
 

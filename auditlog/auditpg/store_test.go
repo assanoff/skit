@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,6 +203,35 @@ func TestCreateRaceInTran(t *testing.T) {
 	is.Equal(len(hist), 2)
 	is.Equal(price(t, hist[0].Payload), 10)
 	is.Equal(price(t, hist[1].Payload), 20)
+}
+
+// A table built by a migration of the service may hold another unique key: one
+// partitioned by created_at must have that column in its key. The store writes
+// to it as to the table of Schema.
+func TestSaveUnderOtherUniqueKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test requires docker")
+	}
+	is := is.New(t)
+	ctx := t.Context()
+	log := slog.New(slog.DiscardHandler)
+	pg := dbtest.NewPostgres(ctx, t, dbtest.Config{})
+	const key = "UNIQUE (model_type, model_id, version)"
+	is.True(strings.Contains(auditpg.Schema(), key))
+	ddl := strings.Replace(auditpg.Schema(), key, "UNIQUE (model_type, model_id, version, created_at)", 1)
+	_, err := pg.DB.ExecContext(ctx, ddl)
+	is.NoErr(err)
+
+	core := auditlog.NewCore(log, auditpg.NewStore(log, pg.DB))
+	for _, p := range []int{10, 20} {
+		_, err := core.Create(ctx, auditlog.NewAuditLog{
+			ModelType: "widget", ModelID: "w-1", Payload: map[string]any{"price": p},
+		})
+		is.NoErr(err)
+	}
+	vers, err := auditpg.NewStore(log, pg.DB).Versions(ctx, "widget", "w-1")
+	is.NoErr(err)
+	is.Equal(vers, []int{1, 2})
 }
 
 // waitForLock returns when a session of db waits on a lock.
