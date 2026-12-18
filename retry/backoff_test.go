@@ -23,6 +23,17 @@ func TestBackoffNext(t *testing.T) {
 	}
 }
 
+// Next is the delay without jitter whatever Jitter is set: callers that take
+// no random fraction, like the queue, must not get a delay shortened by Jitter.
+func TestBackoffNextIgnoresJitter(t *testing.T) {
+	b := Backoff{Base: time.Second, Factor: 2, Jitter: 0.2}
+	for attempt, want := range map[int]time.Duration{1: time.Second, 3: 4 * time.Second} {
+		if got := b.Next(attempt); got != want {
+			t.Errorf("attempt %d: got %s want %s", attempt, got, want)
+		}
+	}
+}
+
 func TestBackoffExhausted(t *testing.T) {
 	b := Backoff{MaxAttempts: 3}
 	if b.Exhausted(2) {

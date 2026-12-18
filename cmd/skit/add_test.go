@@ -6,8 +6,11 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/assanoff/skit/page"
 )
 
 // writeGoMod drops a minimal go.mod so addREST can resolve the module path.
@@ -799,6 +802,11 @@ func TestAddGRPCGeneratesProtoAndParsableHandler(t *testing.T) {
 		`post: "/v1/widgets"`,
 		`get: "/v1/widgets/{id}"`,
 		"(buf.validate.field).string.uuid = true",
+		// page_size is bounded by what page.New returns: a larger one would be
+		// cut silently, and a client that takes a short page for the last one
+		// would stop listing early.
+		"int32 page_size = 2 [(buf.validate.field).int32 = {gte: 0, lte: " +
+			strconv.Itoa(page.MaxRowsPerPage) + "}];",
 	} {
 		if !strings.Contains(proto, want) {
 			t.Errorf("proto missing %q:\n%s", want, proto)

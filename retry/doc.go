@@ -24,8 +24,9 @@
 //
 // # Semantics
 //
-// Do calls fn, and on a non-nil error waits Backoff.Next(attempt) and tries
-// again, until fn succeeds, the attempt budget is spent, IsTerminal matches, or
+// Do calls fn, and on a non-nil error waits the delay of the attempt (Strategy
+// when set, otherwise Backoff.NextWithRand, with jitter) and tries again,
+// until fn succeeds, the attempt budget is spent, IsTerminal matches, or
 // ctx is canceled. It returns nil on the first success or the last error
 // otherwise. Retries run in the calling goroutine and block on the backoff
 // delay, so keep the budget and delays modest when the caller holds a resource

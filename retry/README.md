@@ -165,8 +165,9 @@ if b.Exhausted(attempts) {
 }
 ```
 
-This is exactly how `outbox` computes `next_attempt_at` and how `httpmw` spaces
-its HTTP retries — the same `Backoff`, used as math rather than as a loop.
+This is how `queue` schedules a failed task again — the same `Backoff`, used as
+math rather than as a loop. `Next` has no jitter; pass a random fraction to
+`NextWithRand` to spread the attempts.
 
 ## Integration with the SDK
 

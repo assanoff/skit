@@ -25,9 +25,12 @@ type Backoff struct {
 	Jitter float64
 }
 
-// Next returns the delay before the given attempt (1-based), without jitter.
+// Next returns the delay before the given attempt (1-based), without jitter,
+// whatever Jitter is.
 func (b Backoff) Next(attempt int) time.Duration {
-	return b.NextWithRand(attempt, 0)
+	plain := b
+	plain.Jitter = 0
+	return plain.NextWithRand(attempt, 0)
 }
 
 // NextWithRand is Next with an explicit random fraction in [0,1) used to apply
