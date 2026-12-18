@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 
 	"github.com/assanoff/skit/auditlog"
@@ -46,13 +47,18 @@ func ExampleRecord() {
 		if err := json.Unmarshal(m.Data, &ev); err != nil {
 			return broker.Permanent(err) // it never decodes
 		}
-		return auditbus.Record(ctx, core, ev) // a later attempt may succeed
+		err := auditbus.Record(ctx, core, ev)
+		if errors.Is(err, auditlog.ErrInvalidPayload) {
+			return broker.Permanent(err) // no retry makes it an object
+		}
+		return err // a later attempt may succeed
 	}
 
 	ctx := context.Background()
 	for _, data := range []string{
 		`{"model_type":"widget","model_id":"w-1","payload":{"name":"gear"}}`,
 		`{"model_type":`,
+		`{"model_type":"widget","model_id":"w-1","payload":["gear"]}`,
 	} {
 		err := handle(ctx, broker.Message{Data: []byte(data)})
 		fmt.Println("recorded:", err == nil, "given up:", broker.IsPermanent(err))
@@ -62,6 +68,7 @@ func ExampleRecord() {
 	fmt.Println(last.Version, string(bytes.TrimSpace(last.Payload)), err)
 	// Output:
 	// recorded: true given up: false
+	// recorded: false given up: true
 	// recorded: false given up: true
 	// 1 {"name":"gear"} <nil>
 }

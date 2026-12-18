@@ -2,6 +2,7 @@ package auditlog
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -21,6 +22,11 @@ type Recorder interface {
 
 // ErrNotFound is returned when no audit log entry matches the query.
 var ErrNotFound = errors.New("audit log not found")
+
+// ErrInvalidPayload is returned by Create for a payload that is not a JSON
+// object or null: the history compares the fields of an object. No retry makes
+// it one.
+var ErrInvalidPayload = errors.New("audit log payload is not a JSON object")
 
 // ErrInvalidFilter is returned when a query filter is missing required fields
 // (e.g. a diff request without both version numbers).
@@ -62,8 +68,8 @@ func WithAutoCompact(every int, opts CompactOptions) Option {
 // the audit write to commit atomically with its business change runs Create on
 // a Core over a store built on that transaction (auditpg.NewStore(log, tx)).
 // Save fails with dbx.ErrDBDuplicatedEntry when the model already has the
-// version, so Create retries at the next one; a model or a version that is not
-// stored is ErrNotFound.
+// version, and leaves the transaction it runs in usable, so Create retries at
+// the next one; a model or a version that is not stored is ErrNotFound.
 type Store interface {
 	Save(ctx context.Context, al AuditLog) error
 	QueryLastByModelID(ctx context.Context, modelType, modelID string) (AuditLog, error)
@@ -214,19 +220,24 @@ func (c *Core) QueryDiffAllVersionByModelID(ctx context.Context, modelType, mode
 // maxCreateAttempts bounds the retry on a concurrent version collision.
 const maxCreateAttempts = 3
 
-// Create records a new version of a model. When the new snapshot is identical to
-// the latest stored one (ignoring the normalized-away updated_at/updated_by
-// fields) no new version is written and a zero AuditLog is returned. The returned
-// AuditLog has Version == 0 exactly when nothing was stored.
+// Create records a new version of a model. Its payload is a JSON object, or
+// null for a model that is gone; any other is ErrInvalidPayload, and nothing is
+// stored. When the new snapshot is identical to the latest stored one (ignoring
+// the normalized-away updated_at/updated_by fields) no new version is written
+// and a zero AuditLog is returned. The returned AuditLog has Version == 0
+// exactly when nothing was stored.
 //
 // Create is a read-modify-write (read latest version, insert version+1). If a
-// concurrent writer inserts the same version first, the UNIQUE constraint rejects
-// this insert; Create then re-reads the latest version and retries, so concurrent
-// distinct changes are not lost (up to maxCreateAttempts).
+// concurrent writer inserts the same version first, Save reports it as
+// dbx.ErrDBDuplicatedEntry; Create then re-reads the latest version and retries,
+// so concurrent distinct changes are not lost (up to maxCreateAttempts).
 func (c *Core) Create(ctx context.Context, in NewAuditLog) (AuditLog, error) {
 	body, err := json.Marshal(in.Payload, json.Deterministic(true))
 	if err != nil {
 		return AuditLog{}, fmt.Errorf("auditlog: encode payload: %w", err)
+	}
+	if kind := jsontext.Value(body).Kind(); kind != '{' && kind != 'n' {
+		return AuditLog{}, fmt.Errorf("auditlog: %s/%s: %w", in.ModelType, in.ModelID, ErrInvalidPayload)
 	}
 
 	for attempt := 1; ; attempt++ {

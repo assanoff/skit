@@ -29,6 +29,6 @@
 // # Table
 //
 // UNIQUE (model_type, model_id, version) makes the read-modify-write of
-// Core.Create safe under concurrency: of two writes at the same version, the
-// second fails on the constraint, and Create retries it at the next version.
+// Core.Create safe under concurrency: of two writes at the same version, Save
+// skips the second as a duplicate, and Create retries it at the next version.
 package auditpg

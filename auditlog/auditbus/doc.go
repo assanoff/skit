@@ -33,7 +33,11 @@
 //	    if err := json.Unmarshal(m.Data, &ev); err != nil {
 //	        return broker.Permanent(err) // it never decodes
 //	    }
-//	    return auditbus.Record(ctx, core, ev)
+//	    err := auditbus.Record(ctx, core, ev)
+//	    if errors.Is(err, auditlog.ErrInvalidPayload) {
+//	        return broker.Permanent(err) // no retry makes it an object
+//	    }
+//	    return err // a later attempt may succeed
 //	}
 //
 // auditqueue uses Record the same way for the tasks of its queue.

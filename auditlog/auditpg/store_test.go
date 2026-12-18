@@ -158,3 +158,65 @@ func price(t *testing.T, payload []byte) int {
 	}
 	return w.Price
 }
+
+// Two transactions write the next version of one model at once. The one that
+// loses the race writes the version after in its own transaction: the taken
+// version does not abort it, and its change is not lost.
+func TestCreateRaceInTran(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test requires docker")
+	}
+	is := is.New(t)
+	ctx := t.Context()
+	log := slog.New(slog.DiscardHandler)
+	pg := dbtest.NewPostgres(ctx, t, dbtest.Config{})
+	is.NoErr(auditpg.NewStore(log, pg.DB).EnsureSchema(ctx))
+	create := func(tx *dbx.Tx, price int) error {
+		core := auditlog.NewCore(log, auditpg.NewStore(log, tx))
+		_, err := core.Create(ctx, auditlog.NewAuditLog{
+			ModelType: "widget", ModelID: "w-1", Payload: map[string]any{"price": price},
+		})
+		return err
+	}
+
+	aWrote, bDone := make(chan struct{}), make(chan error, 1)
+	go func() {
+		bDone <- dbx.WithinTran(ctx, log, pg.DB, func(tx *dbx.Tx) error {
+			<-aWrote
+			return create(tx, 20) // sees no version yet: inserts v1 and waits for A
+		})
+	}()
+	is.NoErr(dbx.WithinTran(ctx, log, pg.DB, func(tx *dbx.Tx) error {
+		if err := create(tx, 10); err != nil {
+			return err
+		}
+		close(aWrote)
+		waitForLock(t, pg.DB) // A commits only when B waits on its v1
+		return nil
+	}))
+	is.NoErr(<-bDone)
+
+	hist, err := auditlog.NewCore(log, auditpg.NewStore(log, pg.DB)).
+		QueryHistoryByModelID(ctx, "widget", "w-1")
+	is.NoErr(err)
+	is.Equal(len(hist), 2)
+	is.Equal(price(t, hist[0].Payload), 10)
+	is.Equal(price(t, hist[1].Payload), 20)
+}
+
+// waitForLock returns when a session of db waits on a lock.
+func waitForLock(t *testing.T, db *dbx.DB) {
+	t.Helper()
+	const q = `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'`
+	for range 500 {
+		n, err := dbx.QueryOne[int](t.Context(), db, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no session waits on a lock")
+}

@@ -42,15 +42,22 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	return pgschema.Ensure(ctx, s.log, db, "auditlog", Schema())
 }
 
-// Save inserts a new audit log entry.
+// Save inserts a new audit log entry. A version the model already has is
+// dbx.ErrDBDuplicatedEntry: the insert skips it rather than violate the unique
+// key, which would abort the transaction the store runs in.
 func (s *Store) Save(ctx context.Context, al auditlog.AuditLog) error {
 	const q = `
 		INSERT INTO audit_log
 			(model_id, model_type, version, method, path, payload, created_at, created_by)
 		VALUES
-			(:model_id, :model_type, :version, :method, :path, :payload, :created_at, :created_by)`
-	if err := dbx.NamedExec(ctx, s.db, q, toDBAuditLog(al)); err != nil {
+			(:model_id, :model_type, :version, :method, :path, :payload, :created_at, :created_by)
+		ON CONFLICT (model_type, model_id, version) DO NOTHING`
+	n, err := dbx.NamedExecRowsAffected(ctx, s.db, q, toDBAuditLog(al))
+	if err != nil {
 		return fmt.Errorf("save: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("save: %w", dbx.ErrDBDuplicatedEntry)
 	}
 	return nil
 }
@@ -184,8 +191,8 @@ func (s *Store) OverThreshold(ctx context.Context, threshold, limit int) ([]audi
 // safe); Schema is exposed for embedding the DDL in your own migration tooling.
 // The UNIQUE constraint on
 // (model_type, model_id, version) makes the read-modify-write in Core.Create safe
-// under concurrency: a racing insert at the same version fails instead of
-// duplicating.
+// under concurrency: Save skips a racing insert at the same version and reports
+// it as a duplicate.
 func Schema() string {
 	return `
 CREATE TABLE IF NOT EXISTS audit_log (

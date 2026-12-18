@@ -40,8 +40,12 @@ _ = store.EnsureSchema(ctx)
 
 The schema declares `UNIQUE (model_type, model_id, version)`. Because `Create` is
 a read-modify-write, this makes concurrent writers safe: a racing insert at the
-same version fails, and `Create` re-reads and retries (bounded) so concurrent
-distinct changes are not lost.
+same version is skipped as a duplicate, and `Create` re-reads and retries
+(bounded) so concurrent distinct changes are not lost. The skip does not abort the
+transaction the store runs in, so this holds inside one too.
+
+The payload is a JSON object, or `null` for a model that is gone. `Create` refuses
+any other with `auditlog.ErrInvalidPayload` and stores nothing.
 
 ## Recording a change
 

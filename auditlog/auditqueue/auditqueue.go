@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -84,9 +85,10 @@ type WorkerConfig struct {
 }
 
 // NewWorkers returns the workers of Queue (queue.Workers), which record the
-// audit entries through core. A payload that does not decode goes to the dead
-// letters; a failed record is retried with backoff. Supervise the workers in
-// a worker.Group. log may be nil.
+// audit entries through core. A payload that does not decode, or that the core
+// refuses (auditlog.ErrInvalidPayload), goes to the dead letters; a failed
+// record is retried with backoff. Supervise the workers in a worker.Group. log
+// may be nil.
 //
 // It returns an error only if wiring the queue fails — which cannot happen
 // here, as the single registration uses a constant Kind and a non-nil handler.
@@ -105,9 +107,14 @@ func NewWorkers(q *queue.PG, core *auditlog.Core, log *slog.Logger, cfg WorkerCo
 // recordTo returns the handler that records an audit entry through core.
 func recordTo(core *auditlog.Core) func(context.Context, queue.Task, auditbus.Event) error {
 	return func(ctx context.Context, _ queue.Task, ev auditbus.Event) error {
-		if err := auditbus.Record(ctx, core, ev); err != nil {
-			return fmt.Errorf("auditqueue: record: %w", err)
+		err := auditbus.Record(ctx, core, ev)
+		if err == nil {
+			return nil
 		}
-		return nil
+		err = fmt.Errorf("auditqueue: record: %w", err)
+		if errors.Is(err, auditlog.ErrInvalidPayload) {
+			return queue.Permanent(err)
+		}
+		return err
 	}
 }

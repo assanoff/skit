@@ -28,8 +28,9 @@
 //
 // The tasks go to the queue Queue under the kind Kind. Record is
 // best-effort: a failed schedule is logged, not returned. A task whose
-// payload does not decode goes to the dead letters of the queue; a failed
-// write is retried with backoff.
+// payload does not decode, or that the core refuses
+// (auditlog.ErrInvalidPayload), goes to the dead letters of the queue; a
+// failed write is retried with backoff.
 //
 // # WorkerConfig
 //

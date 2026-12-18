@@ -79,6 +79,13 @@
 //
 // Create is a read-modify-write (read latest version, insert version+1). The
 // auditpg schema declares UNIQUE (model_type, model_id, version): a racing
-// insert at the same version fails with a duplicate-key error, and Create
-// re-reads and retries (bounded) so concurrent distinct changes are not lost.
+// insert at the same version is skipped as a duplicate, and Create re-reads and
+// retries (bounded) so concurrent distinct changes are not lost. The skip
+// leaves a transaction the store runs in usable, so this holds inside one too.
+//
+// # Payload
+//
+// The payload is a JSON object, or null for a model that is gone: the history
+// and its diffs compare the fields of objects. Create refuses any other with
+// ErrInvalidPayload and stores nothing.
 package auditlog

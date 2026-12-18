@@ -2,9 +2,11 @@ package auditlog_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/assanoff/skit/auditlog"
+	"github.com/assanoff/skit/auditlog/audittest"
 	"github.com/assanoff/skit/auditlog/internal/mocks"
 )
 
@@ -93,5 +95,31 @@ func TestCreateBumpsVersionOnChange(t *testing.T) {
 	}
 	if len(saved) != 1 {
 		t.Fatalf("save calls = %d, want 1", len(saved))
+	}
+}
+
+// A payload that is not a JSON object or null is refused at its first write,
+// not at the second one, which compares it with the first; nothing is stored.
+func TestCreateRefusesNonObjectPayload(t *testing.T) {
+	ctx := context.Background()
+	store := audittest.NewStore()
+	core := auditlog.NewCore(nil, store)
+
+	for _, payload := range []any{[]int{1, 2}, "plain", 7, true} {
+		got, err := core.Create(ctx, auditlog.NewAuditLog{ModelType: "list", ModelID: "1", Payload: payload})
+		if !errors.Is(err, auditlog.ErrInvalidPayload) {
+			t.Fatalf("payload %v: version %d, err %v; want ErrInvalidPayload", payload, got.Version, err)
+		}
+	}
+	if _, err := store.QueryLastByModelID(ctx, "list", "1"); !errors.Is(err, auditlog.ErrNotFound) {
+		t.Fatalf("a refused payload was stored: %v", err)
+	}
+
+	// An object and null, the snapshot of a deleted model, are written.
+	for i, payload := range []any{map[string]any{"a": 1}, nil, map[string]any{"a": 2}} {
+		got, err := core.Create(ctx, auditlog.NewAuditLog{ModelType: "widget", ModelID: "1", Payload: payload})
+		if err != nil || got.Version != i+1 {
+			t.Fatalf("payload %v: version %d, err %v; want version %d", payload, got.Version, err, i+1)
+		}
 	}
 }
