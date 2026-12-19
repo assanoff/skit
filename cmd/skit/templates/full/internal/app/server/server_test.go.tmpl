@@ -1,0 +1,79 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"testing"
+
+	"github.com/matryer/is"
+
+	"github.com/assanoff/skit/closer"
+	"github.com/assanoff/skit/logger"
+
+	"{{.Module}}/internal/app/config"
+)
+
+// New releases what it built when it fails — an initializer or an option that
+// returns an error or panics; the panic goes on. A built app keeps its closer
+// open: app.Run closes it when the process ends.
+func TestNewClosesOnFailure(t *testing.T) {
+	errBoom := errors.New("boom")
+	fail := func(context.Context, *App) error { return errBoom }
+	crash := func(context.Context, *App) error { panic(errBoom) }
+
+	for _, tc := range []struct {
+		name     string
+		exporter string // OTEL_TRACES_EXPORTER: an unknown one fails initTelemetry, the first initializer
+		options  []Option
+		closed   bool
+		err      error
+		panic    any
+	}{
+		{name: "built", exporter: "none"},
+		{name: "initializer fails", exporter: "zipkin", closed: true},
+		{name: "option fails", exporter: "none", options: []Option{fail}, closed: true, err: errBoom},
+		{name: "option panics", exporter: "none", options: []Option{crash}, closed: true, panic: errBoom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			is := is.New(t)
+			t.Setenv("OTEL_TRACES_EXPORTER", tc.exporter)
+
+			closed, p, err := newWith(t, tc.options...)
+			is.Equal(closed, tc.closed) // New closed its closer
+			is.Equal(p, tc.panic)
+			if tc.err != nil {
+				is.True(errors.Is(err, tc.err))
+			}
+			is.Equal(err != nil, tc.closed && tc.panic == nil) // a failure New returns
+		})
+	}
+}
+
+// New needs the closer it registers with: a nil one is refused, not taken for
+// the global closer the SDK falls back to, which nobody would close.
+func TestNewRefusesNilCloser(t *testing.T) {
+	is := is.New(t)
+	t.Setenv("OTEL_TRACES_EXPORTER", "none")
+	log := logger.New(io.Discard, logger.Config{Service: "test"})
+	_, err := New(context.Background(), nil, config.ServerOpts{Service: "test"}, log)
+	is.True(err != nil) // a nil closer is refused
+}
+
+// newWith runs New with options and a closer of its own, closed when the test
+// ends, and reports whether New closed that closer, the panic of New, if any,
+// and its error.
+func newWith(t *testing.T, options ...Option) (closed bool, p any, err error) {
+	t.Helper()
+	c := closer.New()
+	t.Cleanup(func() { _ = c.CloseSync() })
+	c.Add(func() error {
+		closed = true
+		return nil
+	})
+	defer func() { p = recover() }()
+
+	log := logger.New(io.Discard, logger.Config{Service: "test"})
+	_, err = New(context.Background(), c, config.ServerOpts{Service: "test"}, log, options...)
+	return closed, nil, err
+}

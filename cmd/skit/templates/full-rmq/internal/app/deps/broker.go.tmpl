@@ -17,9 +17,9 @@ type BrokerConnection = *rabbitmq.Conn
 // initBroker dials RabbitMQ and builds the publisher and the Mux of the queue
 // of events when the broker is enabled. The connection and publisher are
 // created eagerly (fail fast on bad config) and their cleanups registered with
-// the global closer; the providers expose them to the server for the event
-// workers and the consumers. When the broker is disabled this is a no-op and
-// the providers stay nil.
+// the closer of the process; the providers expose them to the server for the
+// event workers and the consumers. When the broker is disabled this is a no-op
+// and the providers stay nil.
 var initBroker = func(c *Deps) (dim.CleanupFunc, error) {
 	bcfg := c.Opts.Broker
 	if !bcfg.Enabled() {

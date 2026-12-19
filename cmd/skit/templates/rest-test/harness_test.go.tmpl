@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/assanoff/skit/apitest"
+	"github.com/assanoff/skit/closer"
 	"github.com/assanoff/skit/dbtest"
 	"github.com/assanoff/skit/dbx/pg"
 
@@ -23,15 +24,17 @@ import (
 
 // startup starts a migrated Postgres container, builds the application handler
 // wired to it, and returns an apitest.Server for driving HTTP plus the
-// *dbtest.Postgres for seeding/inspection. The container is torn down via
-// t.Cleanup.
+// *dbtest.Postgres for seeding/inspection. t.Cleanup releases what the handler
+// built (the DB pool, the telemetry) and then tears the container down.
 func startup(ctx context.Context, t *testing.T) (*apitest.Server, *dbtest.Postgres) {
 	t.Helper()
 
 	pg := dbtest.NewPostgres(ctx, t, dbtest.Config{Migrations: migrations.FS})
 
 	log := slog.New(slog.DiscardHandler)
-	h, err := server.Handler(ctx, testOpts(pg.Config), log)
+	c := closer.New()
+	t.Cleanup(func() { _ = c.CloseSync() })
+	h, err := server.Handler(ctx, c, testOpts(pg.Config), log)
 	if err != nil {
 		t.Fatalf("build handler: %v", err)
 	}

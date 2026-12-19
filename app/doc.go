@@ -17,10 +17,12 @@
 //		initWidgetHandler,                 // handlers
 //	}
 //
-//	// serve command
+//	// serve command; the deferred close also runs when an initializer
+//	// panics (see InitDeps), and is a no-op after Run has closed
+//	defer func() { _ = closer.CloseSync() }()
 //	d := &Deps{Opts: cfg, Logger: log}
 //	if err := app.InitDeps(d, Initializers); err != nil {
-//		return errors.Join(err, closer.CloseSync())
+//		return err
 //	}
 //	return app.Run(ctx, app.RunConfig{Logger: log, ShutdownTimeout: 10 * time.Second},
 //		httpSrv, outboxRelay, queueWorkers)
@@ -35,8 +37,9 @@
 // RunConfig or CommandConfig releases them.
 //
 //	c := closer.New()
+//	defer func() { _ = c.CloseSync() }()
 //	if err := app.InitDepsWith(c, d, Initializers); err != nil {
-//		return errors.Join(err, c.CloseSync())
+//		return err
 //	}
 //	return app.Run(ctx, app.RunConfig{Logger: log, Closer: c}, httpSrv)
 //

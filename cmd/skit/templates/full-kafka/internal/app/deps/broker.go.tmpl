@@ -16,8 +16,8 @@ import (
 type BrokerConnection = kafka.Config
 
 // initBroker builds the Kafka publisher and the Mux of the queue of events
-// when the broker is enabled; its cleanup is registered with the global
-// closer. The providers expose them to the server for the event workers and
+// when the broker is enabled; its cleanup is registered with the closer of the
+// process. The providers expose them to the server for the event workers and
 // the consumers. When the broker is disabled this is a no-op and the providers
 // stay nil.
 //

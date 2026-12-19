@@ -1,8 +1,9 @@
 // Package server assembles the application from the options a command lists.
-// New builds the Deps container — app.InitDeps registers resource cleanups with
-// the global closer — and then applies the options (see options.go): servers
-// with their route sets, background workers, queue consumers. app.Run then
-// supervises what they added and runs closer.CloseSync after it returns.
+// New builds the Deps container — the initializers register their cleanups
+// with the closer the command gives it — and then applies the options (see
+// options.go): servers with their route sets, background workers, queue
+// consumers. app.Run then supervises what they added and closes that closer
+// after it returns.
 package server
 
 import (
@@ -27,7 +28,8 @@ import (
 // App is the assembled application: what the process runs, by kind. Every part
 // is a worker.Runnable; Runnables hands them all to app.Run.
 type App struct {
-	d *deps.Deps
+	d      *deps.Deps
+	closer *closer.Closer // releases what the options build, e.g. the gRPC gateway
 
 	servers   []listener
 	workers   []worker.Runnable
@@ -44,23 +46,41 @@ type listener interface {
 // New builds the application a command asked for: the dependency container,
 // then the options it lists (see options.go), in that order. Without options
 // it builds the container only. Nothing starts here — app.Run does that.
-func New(ctx context.Context, opts config.ServerOpts, log *slog.Logger, options ...Option) (*App, error) {
-	d, err := initDeps(opts, log)
+//
+// What New builds registers its cleanup with c, which the caller closes: the
+// command hands it to app.Run, a test closes it in t.Cleanup. A failed New
+// closes c itself, since app.Run never runs: an initializer or an option that
+// returns an error, or that panics — a dim provider panics when it cannot
+// build, e.g. the DB pool with Postgres down. The panic then goes on. A nil c
+// is refused.
+func New(ctx context.Context, c *closer.Closer, opts config.ServerOpts, log *slog.Logger, options ...Option) (_ *App, err error) {
+	if c == nil {
+		return nil, errors.New("server: New needs a closer")
+	}
+	built := false
+	defer func() {
+		if !built {
+			err = errors.Join(err, c.CloseSync())
+		}
+	}()
+
+	d, err := initDeps(c, opts, log)
 	if err != nil {
 		return nil, err
 	}
-	a := &App{d: d}
+	a := &App{d: d, closer: c}
 	for _, add := range options {
 		if err := add(ctx, a); err != nil {
-			// app.Run never runs, so release what the options already built.
-			return nil, errors.Join(err, closer.CloseSync())
+			return nil, err
 		}
 	}
+	built = true
 	return a, nil
 }
 
 // Runnables returns the servers, workers and consumers, ready to hand to
-// app.Run (which owns the signal context, worker.Group and closer lifecycle).
+// app.Run (which owns the signal context and the worker.Group, and closes the
+// closer).
 func (a *App) Runnables() []worker.Runnable {
 	rs := make([]worker.Runnable, 0, len(a.servers)+len(a.workers)+len(a.consumers))
 	for _, s := range a.servers {
@@ -148,9 +168,10 @@ func initConsumers(ctx context.Context, a *App) error { //nolint:revive // ctx i
 
 // Handler builds the technical and the business routes on one router — the
 // Debug and Install route sets, assembled by the same code as WithServer.
-// Exported so integration tests can drive the HTTP stack via httptest.
-func Handler(ctx context.Context, opts config.ServerOpts, log *slog.Logger) (http.Handler, error) {
-	a, err := New(ctx, opts, log)
+// Exported so integration tests can drive the HTTP stack via httptest; the
+// test closes c when it ends.
+func Handler(ctx context.Context, c *closer.Closer, opts config.ServerOpts, log *slog.Logger) (http.Handler, error) {
+	a, err := New(ctx, c, opts, log)
 	if err != nil {
 		return nil, err
 	}
@@ -158,11 +179,11 @@ func Handler(ctx context.Context, opts config.ServerOpts, log *slog.Logger) (htt
 }
 
 // initDeps builds the Deps container and runs the initializers (registering
-// cleanups with the global closer). The metrics registry comes first, so every
-// initializer can hand it to the components it builds.
-func initDeps(opts config.ServerOpts, log *slog.Logger) (*deps.Deps, error) {
+// cleanups with c). The metrics registry comes first, so every initializer can
+// hand it to the components it builds.
+func initDeps(c *closer.Closer, opts config.ServerOpts, log *slog.Logger) (*deps.Deps, error) {
 	d := &deps.Deps{Opts: opts, Logger: log, Metrics: metrics.New()}
-	if err := app.InitDeps(d, deps.Initializers); err != nil {
+	if err := app.InitDepsWith(c, d, deps.Initializers); err != nil {
 		return nil, err
 	}
 	return d, nil

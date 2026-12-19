@@ -24,7 +24,7 @@
 | 35.11 | `grpcvalidate`: сообщения потоковых методов | нет | на будущее |
 | 35.12 | `dedup`: Redis в подпакет | да | на будущее |
 | 35.13 | `auth` для gRPC | нет | на будущее |
-| 35.14 | Шаблон и skit-x: свой closer, очистка при сбое `InitDeps` | нет | открыт |
+| 35.14 | Шаблон и skit-x: свой closer, очистка при сбое `InitDeps` | нет | сделан |
 
 До v1 ломать API можно (`v0.x`), после — только добавлять (research-mods.md §1.2). Поэтому пункты с «да» и
 «частично» нужно закрыть до этапа B.
@@ -588,6 +588,60 @@ grpc-gateway), проверяет его тем же `Verifier` и кладёт 
 - skit-x: `auditbus.Register` — из инициализатора в опцию или runnable, чтобы `InitDeps` ничего не
   разрешал.
 
+**Разбор 2026-12-18.**
+- Проба skit-x: `serve` при недоступном Postgres через 30 с падает паникой — `initAuditLog` →
+  `c.AuditLog(ctx)` → `c.DB(ctx)` → `dim/resource.go:76`. В логе три сообщения, ни одного `closing`:
+  `tel.Shutdown` из уже прошедшего `initTelemetry` не вызван.
+- Проба шаблона: RabbitMQ-сервис при недоступном брокере — `initTelemetry` и `initStore` успели
+  зарегистрировать очистку, `initBroker` вернул ошибку, `New` отдал её без `CloseSync`; ни одного
+  `closing`.
+- Перехват паники в `app.InitDeps` закрыл бы только инициализаторы. Опции `server.New` в skit-x тоже
+  разрешают провайдеры с БД: `WithWorkers` — `a.d.WidgetImport(ctx)` (`server.go:129`), консьюмеры —
+  `a.d.DB(ctx)` (`:169`, `:190`), маршруты — `d.AuditLog(ctx)` (`routes.go:90`). Без `auditbus.Register` в
+  инициализаторе `serve` при недоступной БД упал бы паникой уже в опциях, так же без очистки. Очищать
+  надо на любом сбое всего `New`.
+- `app.Run` и `app.RunCommand` закрывают closer в `defer` — на панике тоже. Без очистки остаётся только
+  путь `server.New`.
+- Ещё одна утечка шаблона: `GRPCGateway` строит `grpcgateway.New`, но соединение gRPC шлюза никто не
+  закрывает (`templates/grpc/grpc_bootstrap.go.tmpl:79`); skit-x закрывает его через `closer.Add(gw.Close)`.
+- `auditbus.Register(bus, rec auditlog.Recorder)`: `Recorder` — интерфейс с одним `Record`. В опцию его
+  не перенести без потери аудита: команда `worker` тоже создаёт виджеты (импорт), а опции маршрутов у неё
+  нет.
+
+**Решение 2026-12-19.**
+- Closer сервиса — у вызывающего: `server.New(ctx, c, opts, log, options...)`, `server.Handler(ctx, c, …)`
+  (в skit-x и `GRPCServer`). `run` создаёт `closer.New()` и отдаёт его `New` и `app.RunConfig.Closer`;
+  тест закрывает свой в `t.Cleanup`. Шлюз gRPC регистрирует `gw.Close` в нём же.
+- `New` закрывает closer в `defer` на любом сбое — ошибке или панике, в инициализаторе или опции; паника
+  идёт дальше со стеком. `app.InitDeps` паник не перехватывает, в doc — «закрывайте в defer».
+- skit-x: `auditbus.Register` остаётся в `initAuditLog` с ленивым recorder — `AuditLog` разрешается при
+  первом событии.
+
+**Сделано 2026-12-19**, по skill `feature`, без e2e; skit-x — без коммита, его коммитит владелец.
+- Шаблон и skit-x: `server.New(ctx, c, …)`, `Handler(ctx, c, …)`, в skit-x и `GRPCServer`. `run` создаёт
+  `closer.New()` и отдаёт его `New` и `app.RunConfig.Closer`; тесты (harness `rest-test`, интеграционные
+  skit-x, unit `server`) закрывают свой в `t.Cleanup`. `New` закрывает closer на любом сбое — ошибке или
+  панике — и отказывает nil-closer. `run` закрывает в конце и глобальный closer: его наполняет
+  `closer.Add`, как учат doc `dim` и `grpcgateway` (code-review).
+- Шлюз gRPC шаблона закрывал соединение никогда — теперь `AddNamed("grpc gateway", gw.Close)`; в логе
+  остановки skit-x `closing grpc gateway`.
+- skit-x: ленивый recorder аудита. Строит `AuditLog` первый, кто его разрешит: маршруты аудита на старте
+  `serve`/`http` или первое событие у `worker`. Сборка идёт без отмены контекста события — `dim` хранит
+  провал навсегда (simplify). Unit-тесты `server` skit-x теперь собирают приложение через `New`.
+- SDK: doc `app.InitDeps` — паника инициализатора идёт дальше, закрывайте в `defer`; примеры пакета `app`
+  закрывают в `defer`, а не только на ошибке.
+- Тесты, красные на старом коде: `TestNewClosesOnFailure` (сбой инициализатора и паника опции),
+  `TestNewRefusesNilCloser`, skit-x `TestInitAuditLogConnectsToNothing`,
+  `TestLazyRecorderBuildsWithoutCancel`.
+- Пробы после: skit-x при недоступном Postgres — паника теперь в опциях (`Install`), но до неё закрыты
+  Dedup, Translator, Store; RabbitMQ-сервис при недоступном брокере — `closing Store`.
+- Пункт бэклога `initdeps-failure-skips-cleanup` закрыт и удалён.
+- code-review: `skit add grpc` и `skit add rest-test` в сервисе от прежнего skit не собираются — нет
+  `a.closer`, у `Handler` новый параметр. Не исправлено: сервис после `skit new` — код владельца, шаблоны
+  модулей следуют текущему; переход — в сообщении коммита.
+- code-review: `projectBroker` из 35.9 брал первый импорт адаптера — RabbitMQ-сервис с издателем Kafka
+  получал Kafka-потребителя. Исправлено отдельным коммитом: брокер — по типу `BrokerConnection`.
+
 ---
 
 ## 4. Решили бы не делать
@@ -623,4 +677,4 @@ grpc-gateway), проверяет его тем же `Verifier` и кладёт 
 6. 35.9 — сделан 2026-12-18.
 7. 35.10 — перед релизом решить, берём ли формат Google.
 8. 35.11, 35.12, 35.13 — на будущее, когда понадобятся.
-9. 35.14 — после 35.9: оба меняют шаблон сервиса.
+9. 35.14 — сделан 2026-12-19.

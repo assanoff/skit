@@ -14,6 +14,7 @@ import (
 
 	"github.com/matryer/is"
 
+	"github.com/assanoff/skit/closer"
 	"github.com/assanoff/skit/httpserver"
 	"github.com/assanoff/skit/logger"
 	"github.com/assanoff/skit/rest/router"
@@ -180,7 +181,9 @@ func newTestApp(t *testing.T, w io.Writer, options ...Option) *App {
 	t.Setenv("OTEL_TRACES_EXPORTER", "none") // trace ids without a collector
 
 	log := logger.New(w, logger.Config{Service: "test", Level: logger.LevelInfo})
-	a, err := New(context.Background(), config.ServerOpts{Service: "test"}, log, options...)
+	c := closer.New()
+	t.Cleanup(func() { _ = c.CloseSync() })
+	a, err := New(context.Background(), c, config.ServerOpts{Service: "test"}, log, options...)
 	is.New(t).NoErr(err)
 	return a
 }

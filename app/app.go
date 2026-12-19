@@ -26,6 +26,11 @@ type Initializer[D any] func(*D) (dim.CleanupFunc, error)
 // stops at the first error and returns it; cleanups already registered still run
 // when the caller closes.
 //
+// An initializer that resolves a dim provider panics when the provider cannot
+// build (that is how dim reports a failed factory), and InitDeps lets the
+// panic go on: only the deferred CloseSync then releases what the initializers
+// before it registered.
+//
 // This is the reusable form of the per-app InitDeps loop: declare a
 // []app.Initializer[Deps] and call app.InitDeps(&deps, inits).
 func InitDeps[D any](d *D, inits []Initializer[D]) error {

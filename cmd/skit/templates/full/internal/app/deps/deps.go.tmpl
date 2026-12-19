@@ -1,7 +1,7 @@
 // Package deps wires the service's dependencies: a Deps container of lazy
-// dim.Provider fields and an ordered Initializers slice. The generic
-// app.InitDeps runs each initializer and registers its cleanup with the global
-// closer (LIFO shutdown).
+// dim.Provider fields and an ordered Initializers slice. app.InitDepsWith runs
+// each initializer and registers its cleanup with the closer of the process
+// (LIFO shutdown).
 package deps
 
 import (

@@ -5,6 +5,7 @@ import (
 
 	"github.com/assanoff/skit/app"
 	"github.com/assanoff/skit/buildinfo"
+	"github.com/assanoff/skit/closer"
 
 	"{{.Module}}/internal/app/config"
 	"{{.Module}}/internal/app/server"
@@ -26,7 +27,12 @@ func run(cfg config.ServerOpts, options ...server.Option) error {
 	log := buildLogger(cfg)
 	ctx := context.Background()
 
-	a, err := server.New(ctx, cfg, log, options...)
+	// cl releases what the process builds, in reverse order (LIFO): New
+	// closes it when it fails, app.Run when it returns. The global closer
+	// closes after it, for what registers there with closer.Add.
+	defer func() { _ = closer.CloseSync() }()
+	cl := closer.New()
+	a, err := server.New(ctx, cl, cfg, log, options...)
 	if err != nil {
 		return err
 	}
@@ -37,10 +43,11 @@ func run(cfg config.ServerOpts, options ...server.Option) error {
 	log.InfoContext(ctx, "starting service", "env", cfg.Env, "build", buildinfo.Read(),
 		"servers", c.Servers, "workers", c.Workers, "consumers", c.Consumers)
 
-	// app.Run owns the signal context, the worker.Group supervision, and the
-	// global closer (LIFO resource release).
+	// app.Run owns the signal context and the worker.Group supervision, and
+	// closes cl.
 	return app.Run(ctx, app.RunConfig{
 		Logger:          log,
 		ShutdownTimeout: cfg.HTTP.ShutdownTimeout,
+		Closer:          cl,
 	}, a.Runnables()...)
 }
