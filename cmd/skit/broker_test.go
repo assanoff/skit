@@ -115,3 +115,38 @@ func TestAddConsumerTakesProjectBroker(t *testing.T) {
 		})
 	}
 }
+
+// The broker of the service is the one its BrokerConnection names: a service
+// may import another adapter beside it, e.g. a Kafka publisher on RabbitMQ.
+// A service made before that alias has it from its one adapter import.
+func TestProjectBroker(t *testing.T) {
+	const (
+		rmq   = `"github.com/assanoff/skit/broker/rabbitmq"`
+		kafka = `"github.com/assanoff/skit/broker/kafka"`
+	)
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"rmq", "import " + rmq + "\ntype BrokerConnection = *rabbitmq.Conn", brokerRMQ},
+		{"kafka", "import " + kafka + "\ntype BrokerConnection = kafka.Config", brokerKafka},
+		{
+			"rmq with a kafka publisher",
+			"import (\n" + kafka + "\n" + rmq + "\n)\ntype BrokerConnection = *rabbitmq.Conn\nvar _ kafka.Config",
+			brokerRMQ,
+		},
+		{"rmq before the alias", "import " + rmq + "\nvar _ *rabbitmq.Conn", brokerRMQ},
+		{"both before the alias", "import (\n" + kafka + "\n" + rmq + "\n)\nvar _ *rabbitmq.Conn\nvar _ kafka.Config", ""},
+		{"no broker", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			is := is.New(t)
+			dir := t.TempDir()
+			deps := filepath.Join(dir, "internal", "app", "deps")
+			is.NoErr(os.MkdirAll(deps, 0o750))
+			src := "package deps\n" + tc.src + "\n"
+			is.NoErr(os.WriteFile(filepath.Join(deps, "broker.go"), []byte(src), 0o600))
+
+			is.Equal(projectBroker(dir), tc.want)
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
@@ -527,24 +528,77 @@ func addConsumer(out io.Writer, opts addRESTOpts) error {
 	return nil
 }
 
-// projectBroker returns the broker of a service scaffolded by `skit new --full`
-// — the adapter its internal/app/deps/broker.go imports — or "" when there is
-// none.
+// projectBroker returns the broker of a service scaffolded by `skit new --full`:
+// the adapter of the BrokerConnection its internal/app/deps/broker.go declares
+// (*rabbitmq.Conn or kafka.Config), or, in a service made before that alias,
+// the one adapter the file imports. It is "" when there is none or it cannot
+// tell.
 func projectBroker(dir string) string {
 	path := filepath.Join(dir, "internal", "app", "deps", "broker.go")
-	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 	if err != nil {
 		return ""
 	}
+	if b := connectionBroker(f); b != "" {
+		return b
+	}
+	return importedBroker(f)
+}
+
+// connectionBroker returns the broker of the package that declares the type of
+// BrokerConnection in f, or "".
+func connectionBroker(f *ast.File) string {
+	broker := ""
+	ast.Inspect(f, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != "BrokerConnection" {
+			return true
+		}
+		typ := ts.Type
+		if star, ok := typ.(*ast.StarExpr); ok {
+			typ = star.X
+		}
+		if sel, ok := typ.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok {
+				broker = adapterBroker(pkg.Name)
+			}
+		}
+		return false
+	})
+	return broker
+}
+
+// importedBroker returns the broker of the one adapter f imports, or "" when
+// it imports none or both.
+func importedBroker(f *ast.File) string {
+	broker, n := "", 0
 	for _, imp := range f.Imports {
-		switch imp.Path.Value {
-		case `"github.com/assanoff/skit/broker/rabbitmq"`:
-			return brokerRMQ
-		case `"github.com/assanoff/skit/broker/kafka"`:
-			return brokerKafka
+		for _, b := range []string{brokerRMQ, brokerKafka} {
+			if imp.Path.Value == strconv.Quote(adapterPath(b)) {
+				broker, n = b, n+1
+			}
+		}
+	}
+	if n != 1 {
+		return ""
+	}
+	return broker
+}
+
+// adapterBroker returns the broker whose SDK adapter package is named pkg, or
+// "".
+func adapterBroker(pkg string) string {
+	for _, b := range []string{brokerRMQ, brokerKafka} {
+		if pkg == adapterPkg(b) {
+			return b
 		}
 	}
 	return ""
+}
+
+// adapterPath is the import path of the SDK adapter of a broker.
+func adapterPath(broker string) string {
+	return "github.com/assanoff/skit/broker/" + adapterPkg(broker)
 }
 
 // printConsumerNextSteps prints the config group and broker wiring a developer
