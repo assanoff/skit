@@ -16,6 +16,13 @@ CI checks with:
 make check
 ```
 
+Releases are cut by [`rel`](https://github.com/assanoff/cmd/tree/master/rel);
+[`.rel.yaml`](.rel.yaml) holds what it verifies first:
+
+```bash
+go install github.com/assanoff/cmd/rel@latest
+```
+
 Optional convenience tools (gonew, tparse, + proto):
 
 ```bash
@@ -42,8 +49,8 @@ the first release, where it suggests `v0.1.0`). It **requires a clean working
 tree**, so commit first.
 
 ```bash
-make gorelease         # full API diff + "Suggested version: vX.Y.Z"
-make release-suggest   # just the suggested version string
+make gorelease   # full API diff + "Suggested version: vX.Y.Z"
+rel next         # just the suggested version string
 ```
 
 CI runs `gorelease` on every push: on v1+ an unaccounted breaking change fails
@@ -52,27 +59,28 @@ the build before it ships.
 ## Cutting a release
 
 1. Ensure `master` is green (build, vet, test, lint, integration).
-2. Commit everything — gorelease and tagging operate on the committed tree.
+2. Commit and push everything — gorelease and tagging operate on the committed
+   tree, and `rel` refuses a commit that is not on `origin/master`.
 3. Release. The `release` workflow then runs the tests, builds the `skit`
    CLI for linux/darwin (amd64/arm64), and publishes a GitHub Release with
    checksums and auto-generated notes:
 
    ```bash
    # let gorelease choose the version from the API diff:
-   make release-auto
+   rel auto
 
    # or pin it explicitly (validated by gorelease before tagging):
-   make release VERSION=v0.7.0
+   rel release v0.7.0
    ```
 
    Either path verifies build+tests, validates the version against the public
-   API, then `git tag`s and pushes — which triggers the release workflow.
+   API, then tags and pushes the tag — which triggers the release workflow.
 
-A hand-picked `VERSION` must be **exactly one step above the latest tag** — the
+A hand-picked version must be **exactly one step above the latest tag** — the
 next patch, minor, or major (`v1.2.3` → `v1.2.4` | `v1.3.0` | `v2.0.0`). A
 version that is lower, equal, or skips ahead is rejected before tagging. This
 is the monotonic guard; `gorelease` separately enforces the semantic *floor*
-(e.g. a breaking change on v1+ must be a major bump). `release-auto` always
+(e.g. a breaking change on v1+ must be a major bump). `rel auto` always
 satisfies both, since it uses gorelease's suggestion.
 
 ## Consuming a release

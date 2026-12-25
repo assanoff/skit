@@ -158,61 +158,22 @@ proto: ## Generate gRPC + gateway code in the showcase app (run proto-tools firs
 	# google.api.http annotations the gateway plugin needs.
 	cd $(SHOWCASE) && buf dep update && buf lint && buf generate
 
-# gorelease analyzes the committed tree, so a release must start from a clean
-# working tree. This also keeps the tag pointing at exactly what was verified.
+# gorelease analyzes the committed tree, so it must start from a clean one.
 .PHONY: check-clean
 check-clean:
 	@test -z "$$(git status --porcelain)" || \
-		{ echo "working tree is dirty — commit (or stash) changes before releasing"; \
+		{ echo "working tree is dirty — commit (or stash) changes first"; \
 		  git status --short; exit 1; }
 
 .PHONY: gorelease
 gorelease: check-clean ## Show the API diff vs the latest tag + gorelease's suggested next version
 	@$(GO) run $(GORELEASE)
 
-.PHONY: release-suggest
-release-suggest: check-clean ## Print just the version gorelease suggests for the next release
-	@$(GO) run $(GORELEASE) 2>/dev/null | sed -n 's/^Suggested version: //p'
-
-# check-version enforces that a hand-picked VERSION is exactly one increment
-# above the latest tag — a patch, minor, or major step. This rejects a version
-# that is lower than, equal to, or skips ahead of the current one. gorelease
-# (run in `release`) separately enforces the semantic FLOOR (e.g. a breaking
-# change on v1+ must be a major); together they pin the version to one sane step.
-.PHONY: check-version
-check-version:
-	@test -n "$(VERSION)" || { echo "usage: make release VERSION=vX.Y.Z (or: make release-auto)"; exit 1; }
-	@echo "$(VERSION)" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$$' || \
-		{ echo "VERSION must be vX.Y.Z (no prerelease/build suffix): got $(VERSION)"; exit 1; }
-	@cur=$$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | sort -V | tail -n1); \
-	if [ -z "$$cur" ]; then \
-		echo ">> first release ($(VERSION)); no prior tag to compare against"; \
-	else \
-		cv=$${cur#v}; cM=$${cv%%.*}; cr=$${cv#*.}; cm=$${cr%%.*}; cp=$${cr##*.}; \
-		np="v$$cM.$$cm.$$((cp + 1))"; nm="v$$cM.$$((cm + 1)).0"; nj="v$$((cM + 1)).0.0"; \
-		case "$(VERSION)" in \
-			"$$np"|"$$nm"|"$$nj") echo ">> $(VERSION) is exactly one step above $$cur" ;; \
-			*) echo "ERROR: $(VERSION) must be exactly one step above the latest tag $$cur"; \
-			   echo "       allowed: $$np (patch) | $$nm (minor) | $$nj (major)"; exit 1 ;; \
-		esac; \
-	fi
-
-.PHONY: release
-release: check-clean check-version ## Tag & push a release (one step up, gorelease-validated): make release VERSION=v0.1.0
-	@echo ">> verifying build & tests"; $(GO) build ./... && $(GO) test -short ./...
-	@echo ">> validating $(VERSION) against the public API (gorelease)"; \
-		$(GO) run $(GORELEASE) -version=$(VERSION)
-	@echo ">> tagging $(VERSION)"; git tag -a $(VERSION) -m "Release $(VERSION)"
-	@echo ">> pushing $(VERSION)"; git push origin $(VERSION)
-	@echo "release workflow will build the CLI and publish the GitHub Release"
-
-.PHONY: release-auto
-release-auto: check-clean ## Tag & push the exact version gorelease suggests from the API diff
-	@v=$$($(GO) run $(GORELEASE) 2>/dev/null | sed -n 's/^Suggested version: //p'); \
-	if [ -z "$$v" ]; then \
-		echo "gorelease did not suggest a version — likely incompatible changes that need"; \
-		echo "a new major version (v2+ module path). Run 'make gorelease' for details."; \
-		exit 1; \
-	fi; \
-	echo ">> gorelease suggests $$v"; \
-	$(MAKE) release VERSION=$$v
+# Releasing: a release is a vX.Y.Z tag pushed to origin, and
+# .github/workflows/release.yml then builds the CLI and publishes the GitHub
+# Release. The tag is cut by rel (.rel.yaml holds what it verifies); see
+# RELEASING.md:
+#   go install github.com/assanoff/cmd/rel@latest
+#   rel next         the version gorelease suggests from the API diff
+#   rel auto         verify, tag and push that version
+#   rel minor        the next minor version, when the API does not call for one

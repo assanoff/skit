@@ -1,0 +1,11 @@
+# What rel (github.com/assanoff/cmd/rel) does before it tags a release of skit.
+# gorelease then validates the version against the public API, whichever way
+# the version was chosen.
+verify:
+  - go build ./...
+  - go test -short ./...
+# skit is a library: its public API alone names the step.
+suggest: [api]
+message: "Release {version}"
+released:
+  - the release workflow builds the CLI and publishes the GitHub Release
